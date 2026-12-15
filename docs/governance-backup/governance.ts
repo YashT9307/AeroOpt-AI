@@ -1,0 +1,11 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, authorize } from '../middleware/auth';
+import { AuditLog, ApprovalRecord } from '../models';
+import { writeAudit } from '../services/audit';
+const router=Router();router.use(authenticate);
+router.get('/audit',authorize('system_admin','auditor'),async(_req,res,next)=>{try{const data=await AuditLog.find().sort({occurredAt:-1}).limit(200).populate('actorId','name email role').lean();res.json({success:true,data});}catch(e){next(e);}});
+router.get('/approvals',authorize('system_admin','auditor','data_manager'),async(_req,res,next)=>{try{const data=await ApprovalRecord.find().sort({createdAt:-1}).populate('requestedBy','name email').populate('reviewedBy','name email').lean();res.json({success:true,data});}catch(e){next(e);}});
+router.post('/approvals',async(req,res,next)=>{try{const body=z.object({actionType:z.string().min(3).max(80),targetRecordId:z.string().min(1).max(100),justification:z.string().min(10).max(1000)}).parse(req.body);const item=await ApprovalRecord.create({...body,requestedBy:req.user!.id,status:'pending'});await writeAudit({actorId:req.user!.id,actorRole:req.user!.role,action:'governance.approval.request',resourceType:'approval',resourceId:item.id,approvalStatus:'pending'});res.status(201).json({success:true,data:item});}catch(e){next(e);}});
+router.patch('/approvals/:id/review',authorize('system_admin','auditor'),async(req,res,next)=>{try{const body=z.object({status:z.enum(['approved','rejected']),justification:z.string().min(10).max(1000)}).parse(req.body);const item=await ApprovalRecord.findOneAndUpdate({_id:req.params.id,status:'pending',requestedBy:{$ne:req.user!.id}},{$set:{...body,reviewedBy:req.user!.id,reviewedAt:new Date()}},{new:true});if(!item)return res.status(404).json({success:false,message:'Pending approval not found or self-review is not allowed'});await writeAudit({actorId:req.user!.id,actorRole:req.user!.role,action:'governance.approval.review',resourceType:'approval',resourceId:item.id,approvalStatus:item.status});res.json({success:true,data:item});}catch(e){next(e);}});
+export default router;

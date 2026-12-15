@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+coverage/
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.DS_Store
+.vscode/
+.idea/
+logs/
+uploads/
+client/tsconfig.tsbuildinfo
