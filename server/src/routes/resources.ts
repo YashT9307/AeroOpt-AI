@@ -1,5 +1,5 @@
 
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { Types } from 'mongoose';
 
@@ -18,7 +18,6 @@ const router = Router();
 
 router.use(authenticate);
 
-// Resource types
 type ResourceKind =
   | 'aircraft'
   | 'crew'
@@ -32,12 +31,57 @@ const resourceKinds = [
   'inventory'
 ] as const;
 
+const tenantRoles = [
+  'organization_admin',
+  'data_manager',
+  'analyst',
+  'viewer',
+  'auditor'
+] as const;
+
+const writers = [
+  'organization_admin',
+  'data_manager'
+] as const;
+
 function isResourceKind(value: string): value is ResourceKind {
   return resourceKinds.includes(value as ResourceKind);
 }
 
-// Resource validation schemas
-const schemas: Record<string, z.ZodObject<any>> = {
+function getOrganizationId(req: Request): string | null {
+  const organizationId = req.user?.organizationId;
+
+  if (
+    !organizationId ||
+    !Types.ObjectId.isValid(organizationId)
+  ) {
+    return null;
+  }
+
+  return organizationId;
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: number }).code === 11000
+  );
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof z.ZodError) {
+    return error.issues
+      .map(issue => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+  }
+
+  return 'Request could not be processed';
+}
+
+// RESOURCE VALIDATION SCHEMAS
+const schemas: Record<ResourceKind, z.ZodObject<any>> = {
   aircraft: z.object({
     resourceCode: z.string().trim().min(2).max(40),
     category: z.string().trim().min(2).max(80),
@@ -118,7 +162,7 @@ const schemas: Record<string, z.ZodObject<any>> = {
   })
 };
 
-// Resource model mapping
+// RESOURCE MODEL MAPPING
 const models: Record<ResourceKind, any> = {
   aircraft: AircraftRecord,
   crew: CrewRecord,
@@ -126,87 +170,26 @@ const models: Record<ResourceKind, any> = {
   inventory: InventoryRecord
 };
 
-const writers = ['system_admin', 'data_manager'];
+// VERIFY AIRCRAFT BELONGS TO THE SAME ORGANISATION
+async function aircraftBelongsToOrganisation(
+  organizationId: string,
+  resourceCode: string
+): Promise<boolean> {
+  const aircraft = await AircraftRecord.exists({
+    organizationId: new Types.ObjectId(organizationId),
+    resourceCode: resourceCode.trim().toUpperCase()
+  });
+
+  return Boolean(aircraft);
+}
 
 // GET RESOURCE RECORDS
-router.get('/:kind', async (req, res, next) => {
-  try {
-    const rawKind = req.params.kind;
-
-    if (!isResourceKind(rawKind)) {
-      return res.status(404).json({
-        success: false,
-        message: 'Unknown resource type'
-      });
-    }
-
-    const kind: ResourceKind = rawKind;
-    const Model = models[kind];
-
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const limit = Math.min(
-      100,
-      Math.max(1, Number(req.query.limit) || 20)
-    );
-
-    const filter: Record<string, unknown> = {};
-    const status = String(req.query.status || '');
-
-    if (status) {
-      if (kind === 'aircraft' || kind === 'crew') {
-        filter.availabilityStatus = status;
-      } else if (kind === 'maintenance') {
-        filter.status = status;
-      } else if (kind === 'inventory') {
-        if (status === 'out_of_stock') {
-          filter.availableQuantity = 0;
-        } else if (status === 'low_stock') {
-          filter.$expr = {
-            $and: [
-              { $gt: ['$availableQuantity', 0] },
-              { $lte: ['$availableQuantity', '$minimumThreshold'] }
-            ]
-          };
-        } else if (status === 'available') {
-          filter.$expr = {
-            $gt: ['$availableQuantity', '$minimumThreshold']
-          };
-        }
-      }
-    }
-
-    const [items, total] = await Promise.all([
-      Model.find(filter)
-        .sort({ updatedAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
-
-      Model.countDocuments(filter)
-    ]);
-
-    return res.json({
-      success: true,
-      data: items,
-      meta: {
-        page,
-        limit,
-        total,
-        pages: Math.ceil(total / limit)
-      }
-    });
-  } catch (e) {
-    next(e);
-  }
-});
-
-// CREATE RESOURCE RECORD
-router.post(
+router.get(
   '/:kind',
-  authorize(...writers as any),
+  authorize(...tenantRoles),
   async (req, res, next) => {
     try {
-      const rawKind = req.params.kind;
+      const rawKind = String(req.params.kind);
 
       if (!isResourceKind(rawKind)) {
         return res.status(404).json({
@@ -215,20 +198,147 @@ router.post(
         });
       }
 
-      const kind: ResourceKind = rawKind;
-      const Model = models[kind];
-      const schema = schemas[kind];
+      const organizationId = getOrganizationId(req);
 
-      const parsed = schema.parse(req.body);
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const kind = rawKind;
+      const Model = models[kind];
+
+      const page = Math.max(
+        1,
+        Number(req.query.page) || 1
+      );
+
+      const limit = Math.min(
+        100,
+        Math.max(1, Number(req.query.limit) || 20)
+      );
+
+      const filter: Record<string, any> = {
+        organizationId: new Types.ObjectId(organizationId)
+      };
+
+      const status = String(req.query.status || '');
+
+      if (status) {
+        if (kind === 'aircraft' || kind === 'crew') {
+          filter.availabilityStatus = status;
+        } else if (kind === 'maintenance') {
+          filter.status = status;
+        } else if (kind === 'inventory') {
+          if (status === 'out_of_stock') {
+            filter.availableQuantity = 0;
+          } else if (status === 'low_stock') {
+            filter.$expr = {
+              $and: [
+                { $gt: ['$availableQuantity', 0] },
+                {
+                  $lte: [
+                    '$availableQuantity',
+                    '$minimumThreshold'
+                  ]
+                }
+              ]
+            };
+          } else if (status === 'available') {
+            filter.$expr = {
+              $gt: [
+                '$availableQuantity',
+                '$minimumThreshold'
+              ]
+            };
+          }
+        }
+      }
+
+      const [items, total] = await Promise.all([
+        Model.find(filter)
+          .sort({ updatedAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean(),
+
+        Model.countDocuments(filter)
+      ]);
+
+      return res.json({
+        success: true,
+        data: items,
+        meta: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit)
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// CREATE RESOURCE RECORD
+router.post(
+  '/:kind',
+  authorize(...writers),
+  async (req, res, next) => {
+    try {
+      const rawKind = String(req.params.kind);
+
+      if (!isResourceKind(rawKind)) {
+        return res.status(404).json({
+          success: false,
+          message: 'Unknown resource type'
+        });
+      }
+
+      const organizationId = getOrganizationId(req);
+
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const kind = rawKind;
+      const Model = models[kind];
+      const parsed = schemas[kind].parse(req.body);
+
+      // Validate maintenance-to-aircraft relationship within tenant.
+      if (kind === 'maintenance') {
+        const resourceCode = String(parsed.resourceCode);
+
+        const belongs = await aircraftBelongsToOrganisation(
+          organizationId,
+          resourceCode
+        );
+
+        if (!belongs) {
+          return res.status(400).json({
+            success: false,
+            message: 'Linked aircraft was not found in this organisation'
+          });
+        }
+      }
+
       const now = new Date();
 
       const item = await Model.create({
         ...parsed,
+        organizationId: new Types.ObjectId(organizationId),
         lastUpdatedAt: parsed.lastUpdatedAt ?? now,
         createdBy: req.user!.id
       });
 
       await writeAudit({
+        organizationId,
         actorId: req.user!.id,
         actorRole: req.user!.role,
         action: `resource.${kind}.create`,
@@ -243,19 +353,33 @@ router.post(
         data: item,
         message: 'Resource created successfully'
       });
-    } catch (e) {
-      next(e);
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        return res.status(409).json({
+          success: false,
+          message: 'A resource with this code already exists in this organisation'
+        });
+      }
+
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({
+          success: false,
+          message: getErrorMessage(error)
+        });
+      }
+
+      next(error);
     }
   }
 );
 
-// SUBMIT RESOURCE UPDATE FOR APPROVAL
+// SUBMIT RESOURCE UPDATE FOR INDEPENDENT APPROVAL
 router.patch(
   '/:kind/:id',
-  authorize(...writers as any),
+  authorize(...writers),
   async (req, res, next) => {
     try {
-      const rawKind = req.params.kind;
+      const rawKind = String(req.params.kind);
 
       if (!isResourceKind(rawKind)) {
         return res.status(404).json({
@@ -264,21 +388,30 @@ router.patch(
         });
       }
 
-      const kind: ResourceKind = rawKind;
-      const Model = models[kind];
-      const schema = schemas[kind];
+      const organizationId = getOrganizationId(req);
 
-      if (!Types.ObjectId.isValid(req.params.id)) {
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const kind = rawKind;
+      const Model = models[kind];
+      const resourceId = String(req.params.id);
+
+      if (!Types.ObjectId.isValid(resourceId)) {
         return res.status(400).json({
           success: false,
           message: 'Invalid resource ID'
         });
       }
 
-      const parsed = schema.partial().parse(req.body);
+      const parsed = schemas[kind].partial().parse(req.body);
 
       const {
-        lastUpdatedAt,
+        lastUpdatedAt: _ignoredLastUpdatedAt,
         ...proposedChanges
       } = parsed;
 
@@ -289,7 +422,12 @@ router.patch(
         });
       }
 
-      const existingRecord = await Model.findById(req.params.id);
+      const recordFilter = {
+        _id: new Types.ObjectId(resourceId),
+        organizationId: new Types.ObjectId(organizationId)
+      };
+
+      const existingRecord = await Model.findOne(recordFilter);
 
       if (!existingRecord) {
         return res.status(404).json({
@@ -298,13 +436,36 @@ router.patch(
         });
       }
 
+      // If maintenance aircraft link changes, verify tenant ownership.
+      if (kind === 'maintenance') {
+        const resourceCode = String(
+          proposedChanges.resourceCode ??
+          existingRecord.resourceCode
+        );
+
+        const belongs = await aircraftBelongsToOrganisation(
+          organizationId,
+          resourceCode
+        );
+
+        if (!belongs) {
+          return res.status(400).json({
+            success: false,
+            message: 'Linked aircraft was not found in this organisation'
+          });
+        }
+      }
+
       const justification = req.body.justification
-        ? z.string().min(10).max(1000).parse(req.body.justification)
+        ? z.string().trim().min(10).max(1000).parse(
+            req.body.justification
+          )
         : 'Resource update submitted for independent review.';
 
       const pendingRequest = await ApprovalRecord.findOne({
+        organizationId: new Types.ObjectId(organizationId),
         resourceType: kind,
-        targetRecordId: req.params.id,
+        targetRecordId: resourceId,
         status: 'pending'
       });
 
@@ -317,8 +478,9 @@ router.patch(
       }
 
       const approval = await ApprovalRecord.create({
+        organizationId: new Types.ObjectId(organizationId),
         actionType: `resource.${kind}.update`,
-        targetRecordId: req.params.id,
+        targetRecordId: resourceId,
         resourceType: kind,
         proposedChanges,
         justification,
@@ -327,11 +489,12 @@ router.patch(
       });
 
       await writeAudit({
+        organizationId,
         actorId: req.user!.id,
         actorRole: req.user!.role,
         action: `resource.${kind}.update.request`,
         resourceType: kind,
-        resourceId: req.params.id,
+        resourceId,
         result: 'success',
         approvalStatus: 'pending'
       });
@@ -342,8 +505,22 @@ router.patch(
         approvalRequired: true,
         data: approval
       });
-    } catch (e) {
-      next(e);
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        return res.status(409).json({
+          success: false,
+          message: 'A pending approval request already exists for this record'
+        });
+      }
+
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({
+          success: false,
+          message: getErrorMessage(error)
+        });
+      }
+
+      next(error);
     }
   }
 );
@@ -351,10 +528,10 @@ router.patch(
 // DELETE RESOURCE RECORD
 router.delete(
   '/:kind/:id',
-  authorize('system_admin', 'data_manager'),
+  authorize(...writers),
   async (req, res, next) => {
     try {
-      const rawKind = req.params.kind;
+      const rawKind = String(req.params.kind);
 
       if (!isResourceKind(rawKind)) {
         return res.status(404).json({
@@ -363,17 +540,55 @@ router.delete(
         });
       }
 
-      const kind: ResourceKind = rawKind;
-      const Model = models[kind];
+      const organizationId = getOrganizationId(req);
 
-      if (!Types.ObjectId.isValid(req.params.id)) {
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const kind = rawKind;
+      const Model = models[kind];
+      const resourceId = String(req.params.id);
+
+      if (!Types.ObjectId.isValid(resourceId)) {
         return res.status(400).json({
           success: false,
           message: 'Invalid resource ID'
         });
       }
 
-      const item = await Model.findByIdAndDelete(req.params.id);
+      const recordFilter = {
+        _id: new Types.ObjectId(resourceId),
+        organizationId: new Types.ObjectId(organizationId)
+      };
+
+      const existingRecord = await Model.findOne(recordFilter);
+
+      if (!existingRecord) {
+        return res.status(404).json({
+          success: false,
+          message: 'Record not found'
+        });
+      }
+
+      const pendingRequest = await ApprovalRecord.exists({
+        organizationId: new Types.ObjectId(organizationId),
+        resourceType: kind,
+        targetRecordId: resourceId,
+        status: 'pending'
+      });
+
+      if (pendingRequest) {
+        return res.status(409).json({
+          success: false,
+          message: 'Cannot delete a record while an approval request is pending'
+        });
+      }
+
+      const item = await Model.findOneAndDelete(recordFilter);
 
       if (!item) {
         return res.status(404).json({
@@ -383,6 +598,7 @@ router.delete(
       }
 
       await writeAudit({
+        organizationId,
         actorId: req.user!.id,
         actorRole: req.user!.role,
         action: `resource.${kind}.delete`,
@@ -399,8 +615,8 @@ router.delete(
           id: item.id
         }
       });
-    } catch (e) {
-      next(e);
+    } catch (error) {
+      next(error);
     }
   }
 );

@@ -2,31 +2,45 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { Types } from 'mongoose';
 import { z } from 'zod';
 
-import { User } from '../models';
+import { User, Organisation } from '../models';
+import type { AuthUser, Role } from '../middleware/auth';
 import { authenticate } from '../middleware/auth';
+
 import {
   hashToken,
   signAccessToken,
   signRefreshToken
 } from '../services/tokens';
+
 import { writeAudit } from '../services/audit';
 
 const router = Router();
+
+const validRoles: readonly Role[] = [
+  'system_admin',
+  'organization_admin',
+  'data_manager',
+  'analyst',
+  'viewer',
+  'auditor'
+];
+
+class AuthContextError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AuthContextError';
+  }
+}
 
 // ================================
 // VALIDATION SCHEMAS
 // ================================
 
-const registerSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  email: z.string().email().max(254),
-  password: z.string().min(10).max(72)
-});
-
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email().max(254),
   password: z.string().min(1).max(72)
 });
 
@@ -52,91 +66,86 @@ const cookieOptions = {
 };
 
 // ================================
-// TOKEN GENERATION
+// USER CONTEXT
 // ================================
 
-function issueTokens(user: {
+async function getUserContext(user: {
   _id: unknown;
+  id: string;
   name: string;
   email: string;
-  role:
-    | 'system_admin'
-    | 'data_manager'
-    | 'analyst'
-    | 'viewer'
-    | 'auditor';
-}) {
-  const userId = String(user._id);
+  role: Role;
+  organizationId?: unknown;
+}): Promise<AuthUser> {
+  if (!validRoles.includes(user.role)) {
+    throw new AuthContextError('Invalid account role');
+  }
 
-  const safe = {
-    id: userId,
+  const safe: AuthUser = {
+    id: String(user._id),
     name: user.name,
     email: user.email,
     role: user.role
   };
 
-  const accessToken = signAccessToken(safe);
-  const refreshToken = signRefreshToken(userId);
+  if (user.role === 'system_admin') {
+    if (user.organizationId) {
+      throw new AuthContextError(
+        'Platform administrator cannot have organisation membership'
+      );
+    }
+
+    return safe;
+  }
+
+  if (!user.organizationId) {
+    throw new AuthContextError(
+      'Organisation membership is required'
+    );
+  }
+
+  const organisation = await Organisation.findOne({
+    _id: user.organizationId,
+    status: 'active'
+  }).select('name');
+
+  if (!organisation) {
+    throw new AuthContextError(
+      'Organisation is unavailable or inactive'
+    );
+  }
+
+  safe.organizationId = String(organisation._id);
+  safe.organizationName = organisation.name;
+
+  return safe;
+}
+
+// ================================
+// TOKEN GENERATION
+// ================================
+
+function issueTokens(user: AuthUser) {
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user.id);
 
   return {
-    safe,
+    safe: user,
     accessToken,
     refreshToken
   };
 }
 
 // ================================
-// REGISTER
+// REGISTRATION
 // ================================
 
-router.post('/register', async (req, res, next) => {
-  try {
-    const data = registerSchema.parse(req.body);
-    const email = data.email.toLowerCase();
-
-    if (await User.exists({ email })) {
-      return res.status(409).json({
-        success: false,
-        message: 'Email is already registered'
-      });
-    }
-
-    const user = await User.create({
-      name: data.name,
-      email,
-      passwordHash: await bcrypt.hash(data.password, 12),
-      role: 'viewer'
-    });
-
-    const tokens = issueTokens(user);
-
-    user.refreshTokenHash = hashToken(tokens.refreshToken);
-    await user.save();
-
-    res.cookie(
-      'aeroopt_refresh',
-      tokens.refreshToken,
-      cookieOptions
-    );
-
-    await writeAudit({
-      actorId: user.id,
-      actorRole: user.role,
-      action: 'auth.register',
-      resourceType: 'user',
-      resourceId: user.id
-    });
-
-    return res.status(201).json({
-      success: true,
-      data: {
-        user: tokens.safe,
-        accessToken: tokens.accessToken
-      }
-    });
-  } catch (error) {
-    next(error);
-  }
+router.post('/register', (_req, res) => {
+  return res.status(403).json({
+    success: false,
+    message:
+      'Direct registration is disabled. Please apply through organisation onboarding.'
+  });
 });
 
 // ================================
@@ -168,7 +177,29 @@ router.post('/login', async (req, res, next) => {
       });
     }
 
-    const tokens = issueTokens(user);
+    let safe: AuthUser;
+
+    try {
+      safe = await getUserContext({
+        _id: user._id,
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role as Role,
+        organizationId: user.organizationId
+      });
+    } catch (error) {
+      if (error instanceof AuthContextError) {
+        return res.status(403).json({
+          success: false,
+          message: error.message
+        });
+      }
+
+      throw error;
+    }
+
+    const tokens = issueTokens(safe);
 
     user.refreshTokenHash = hashToken(tokens.refreshToken);
     user.lastLoginAt = new Date();
@@ -184,6 +215,7 @@ router.post('/login', async (req, res, next) => {
     await writeAudit({
       actorId: user.id,
       actorRole: user.role,
+      organizationId: safe.organizationId,
       action: 'auth.login',
       resourceType: 'user',
       resourceId: user.id
@@ -209,7 +241,7 @@ router.post('/refresh', async (req, res) => {
   try {
     const token = req.cookies?.aeroopt_refresh;
 
-    if (!token) {
+    if (!token || typeof token !== 'string') {
       return res.status(401).json({
         success: false,
         message: 'Refresh session missing'
@@ -218,15 +250,21 @@ router.post('/refresh', async (req, res) => {
 
     const secret = process.env.JWT_REFRESH_SECRET;
 
-    if (!secret) {
-      throw new Error('JWT_REFRESH_SECRET is not configured');
+    if (!secret || secret.length < 32) {
+      throw new Error(
+        'JWT_REFRESH_SECRET must contain at least 32 characters'
+      );
     }
 
-    const payload = jwt.verify(token, secret) as jwt.JwtPayload;
+    const payload = jwt.verify(token, secret, {
+      algorithms: ['HS256']
+    });
 
     if (
+      typeof payload === 'string' ||
       payload.type !== 'refresh' ||
-      typeof payload.sub !== 'string'
+      typeof payload.sub !== 'string' ||
+      !Types.ObjectId.isValid(payload.sub)
     ) {
       throw new Error('Invalid refresh token');
     }
@@ -237,14 +275,25 @@ router.post('/refresh', async (req, res) => {
     if (
       !user ||
       user.status !== 'active' ||
+      !user.refreshTokenHash ||
       user.refreshTokenHash !== hashToken(token)
     ) {
       throw new Error('Refresh session expired');
     }
 
-    const tokens = issueTokens(user);
+    const safe = await getUserContext({
+      _id: user._id,
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role as Role,
+      organizationId: user.organizationId
+    });
+
+    const tokens = issueTokens(safe);
 
     user.refreshTokenHash = hashToken(tokens.refreshToken);
+
     await user.save();
 
     res.cookie(
@@ -277,16 +326,22 @@ router.post('/refresh', async (req, res) => {
 router.post('/logout', async (req, res) => {
   const token = req.cookies?.aeroopt_refresh;
 
-  if (token) {
+  if (token && typeof token === 'string') {
     try {
-      const payload = jwt.decode(token) as jwt.JwtPayload;
+      const payload = jwt.decode(token);
 
-      if (payload?.sub) {
+      if (
+        payload &&
+        typeof payload !== 'string' &&
+        typeof payload.sub === 'string' &&
+        Types.ObjectId.isValid(payload.sub)
+      ) {
         const user = await User.findById(payload.sub)
           .select('+refreshTokenHash');
 
         if (
           user &&
+          user.refreshTokenHash &&
           user.refreshTokenHash === hashToken(token)
         ) {
           user.refreshTokenHash = undefined;
@@ -295,6 +350,9 @@ router.post('/logout', async (req, res) => {
           await writeAudit({
             actorId: user.id,
             actorRole: user.role,
+            organizationId: user.organizationId
+              ? String(user.organizationId)
+              : undefined,
             action: 'auth.logout',
             resourceType: 'user',
             resourceId: user.id
@@ -360,21 +418,26 @@ router.patch('/profile', authenticate, async (req, res, next) => {
     await writeAudit({
       actorId: user.id,
       actorRole: user.role,
+      organizationId: req.user.organizationId,
       action: 'auth.profile.update',
       resourceType: 'user',
       resourceId: user.id
+    });
+
+    const safe = await getUserContext({
+      _id: user._id,
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role as Role,
+      organizationId: user.organizationId
     });
 
     return res.json({
       success: true,
       message: 'Profile updated successfully',
       data: {
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          role: user.role
-        }
+        user: safe
       }
     });
   } catch (error) {
@@ -427,9 +490,12 @@ router.post('/change-password', authenticate, async (req, res, next) => {
       });
     }
 
-    user.passwordHash = await bcrypt.hash(data.newPassword, 12);
+    user.passwordHash = await bcrypt.hash(
+      data.newPassword,
+      12
+    );
 
-    // Invalidate the existing refresh session.
+    // Revoke the existing refresh session.
     user.refreshTokenHash = undefined;
 
     await user.save();
@@ -439,6 +505,7 @@ router.post('/change-password', authenticate, async (req, res, next) => {
     await writeAudit({
       actorId: user.id,
       actorRole: user.role,
+      organizationId: req.user.organizationId,
       action: 'auth.password.change',
       resourceType: 'user',
       resourceId: user.id
@@ -446,7 +513,8 @@ router.post('/change-password', authenticate, async (req, res, next) => {
 
     return res.json({
       success: true,
-      message: 'Password changed successfully. Please log in again.'
+      message:
+        'Password changed successfully. Please log in again.'
     });
   } catch (error) {
     next(error);

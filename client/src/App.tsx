@@ -3,7 +3,6 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 
-// Lazy-loaded pages
 const Landing = lazy(() => import('./pages/Landing'));
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -16,6 +15,16 @@ const Analytics = lazy(() => import('./pages/Analytics'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Settings = lazy(() => import('./pages/Settings'));
+
+const ApplyOrganisation = lazy(
+  () => import('./pages/ApplyOrganisation')
+);
+const AcceptInvitation = lazy(
+  () => import('./pages/AcceptInvitation')
+);
+const OrganisationApplications = lazy(
+  () => import('./pages/OrganisationApplications')
+);
 
 function LoadingScreen() {
   return (
@@ -31,19 +40,29 @@ function LoadingScreen() {
 function ProtectedRoute({ children }: { children: JSX.Element }) {
   const { user, loading } = useAuth();
 
-  if (loading) {
-    return <LoadingScreen />;
-  }
+  if (loading) return <LoadingScreen />;
 
   return user ? children : <Navigate to="/login" replace />;
+}
+
+function SystemAdminRoute({ children }: { children: JSX.Element }) {
+  const { user, loading } = useAuth();
+
+  if (loading) return <LoadingScreen />;
+
+  if (!user) return <Navigate to="/login" replace />;
+
+  if (user.role !== 'system_admin') {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
 }
 
 export default function App() {
   const { user, loading } = useAuth();
 
-  if (loading) {
-    return <LoadingScreen />;
-  }
+  if (loading) return <LoadingScreen />;
 
   return (
     <Suspense fallback={<LoadingScreen />}>
@@ -59,100 +78,77 @@ export default function App() {
         />
 
         <Route
-          path="/dashboard"
+          path="/apply-organisation"
+          element={<ApplyOrganisation />}
+        />
+
+        <Route
+          path="/accept-invitation"
+          element={<AcceptInvitation />}
+        />
+
+        <Route
+          path="/organisations"
           element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
+            <SystemAdminRoute>
+              <OrganisationApplications />
+            </SystemAdminRoute>
           }
+        />
+
+        <Route
+          path="/dashboard"
+          element={<ProtectedRoute><Dashboard /></ProtectedRoute>}
         />
 
         <Route
           path="/fleet"
-          element={
-            <ProtectedRoute>
-              <FleetManagement />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><FleetManagement /></ProtectedRoute>}
         />
 
         <Route
           path="/crew"
-          element={
-            <ProtectedRoute>
-              <CrewManagement />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><CrewManagement /></ProtectedRoute>}
         />
 
         <Route
           path="/maintenance"
-          element={
-            <ProtectedRoute>
-              <Maintenance />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Maintenance /></ProtectedRoute>}
         />
 
         <Route
           path="/inventory"
-          element={
-            <ProtectedRoute>
-              <Inventory />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Inventory /></ProtectedRoute>}
         />
 
         <Route
           path="/governance"
-          element={
-            <ProtectedRoute>
-              <Governance />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Governance /></ProtectedRoute>}
         />
 
         <Route
           path="/analytics"
-          element={
-            <ProtectedRoute>
-              <Analytics />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Analytics /></ProtectedRoute>}
         />
 
         <Route
           path="/reports"
-          element={
-            <ProtectedRoute>
-              <Reports />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Reports /></ProtectedRoute>}
         />
 
         <Route
           path="/settings"
-          element={
-            <ProtectedRoute>
-              <Settings />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Settings /></ProtectedRoute>}
         />
 
         <Route
           path="/notifications"
-          element={
-            <ProtectedRoute>
-              <Notifications />
-            </ProtectedRoute>
-          }
+          element={<ProtectedRoute><Notifications /></ProtectedRoute>}
         />
 
         <Route
           path="*"
-          element={
-            <Navigate to={user ? '/dashboard' : '/'} replace />
-          }
+          element={<Navigate to={user ? '/dashboard' : '/'} replace />}
         />
       </Routes>
     </Suspense>

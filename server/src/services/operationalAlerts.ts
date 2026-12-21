@@ -7,6 +7,7 @@ import {
 } from '../models';
 
 interface AlertInput {
+  organizationId: string;
   alertKey: string;
   category: 'availability' | 'maintenance' | 'inventory';
   severity: 'warning' | 'critical';
@@ -17,7 +18,10 @@ interface AlertInput {
 
 async function syncAlert(alert: AlertInput): Promise<void> {
   await Notification.findOneAndUpdate(
-    { alertKey: alert.alertKey },
+    {
+      organizationId: alert.organizationId,
+      alertKey: alert.alertKey
+    },
     {
       $set: {
         category: alert.category,
@@ -28,6 +32,7 @@ async function syncAlert(alert: AlertInput): Promise<void> {
         isActive: true
       },
       $setOnInsert: {
+        organizationId: alert.organizationId,
         alertKey: alert.alertKey,
         isRead: false
       },
@@ -45,9 +50,11 @@ async function syncAlert(alert: AlertInput): Promise<void> {
 }
 
 async function resolveMissingAlerts(
+  organizationId: string,
   activeKeys: string[]
 ): Promise<void> {
   const filter: Record<string, unknown> = {
+    organizationId,
     isActive: true,
     alertKey: { $exists: true }
   };
@@ -70,11 +77,24 @@ async function resolveMissingAlerts(
   );
 }
 
-export async function generateOperationalAlerts(): Promise<void> {
+export async function generateOperationalAlerts(
+  organizationId: string
+): Promise<void> {
+  if (!organizationId) {
+    throw new Error('Organisation context is required to generate alerts');
+  }
+
   const activeKeys: string[] = [];
+
+  const sync = (alert: Omit<AlertInput, 'organizationId'>) =>
+    syncAlert({
+      ...alert,
+      organizationId
+    });
 
   // 1. UNAVAILABLE AIRCRAFT
   const unavailableAircraft = await AircraftRecord.find({
+    organizationId,
     availabilityStatus: 'unavailable'
   })
     .select('_id resourceCode category')
@@ -82,10 +102,9 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   for (const aircraft of unavailableAircraft) {
     const alertKey = `aircraft-unavailable-${aircraft._id}`;
-
     activeKeys.push(alertKey);
 
-    await syncAlert({
+    await sync({
       alertKey,
       category: 'availability',
       severity: 'warning',
@@ -97,6 +116,7 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   // 2. AIRCRAFT MAINTENANCE OVERDUE
   const overdueAircraft = await AircraftRecord.find({
+    organizationId,
     maintenanceStatus: 'overdue'
   })
     .select('_id resourceCode')
@@ -104,10 +124,9 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   for (const aircraft of overdueAircraft) {
     const alertKey = `aircraft-maintenance-overdue-${aircraft._id}`;
-
     activeKeys.push(alertKey);
 
-    await syncAlert({
+    await sync({
       alertKey,
       category: 'maintenance',
       severity: 'critical',
@@ -119,6 +138,7 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   // 3. DELAYED MAINTENANCE
   const delayedMaintenance = await MaintenanceRecord.find({
+    organizationId,
     status: 'delayed'
   })
     .select('_id recordCode resourceCode')
@@ -126,10 +146,9 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   for (const record of delayedMaintenance) {
     const alertKey = `maintenance-delayed-${record._id}`;
-
     activeKeys.push(alertKey);
 
-    await syncAlert({
+    await sync({
       alertKey,
       category: 'maintenance',
       severity: 'critical',
@@ -141,6 +160,7 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   // 4. OVERDUE MAINTENANCE COMPLETION DATE
   const overdueDateMaintenance = await MaintenanceRecord.find({
+    organizationId,
     status: { $in: ['planned', 'in_progress', 'delayed'] },
     estimatedCompletionAt: { $lt: new Date() }
   })
@@ -149,10 +169,9 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   for (const record of overdueDateMaintenance) {
     const alertKey = `maintenance-date-overdue-${record._id}`;
-
     activeKeys.push(alertKey);
 
-    await syncAlert({
+    await sync({
       alertKey,
       category: 'maintenance',
       severity: 'critical',
@@ -164,6 +183,7 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   // 5. LOW INVENTORY
   const lowStockItems = await InventoryRecord.find({
+    organizationId,
     $expr: {
       $lte: ['$availableQuantity', '$minimumThreshold']
     }
@@ -173,10 +193,9 @@ export async function generateOperationalAlerts(): Promise<void> {
 
   for (const item of lowStockItems) {
     const alertKey = `inventory-low-stock-${item._id}`;
-
     activeKeys.push(alertKey);
 
-    await syncAlert({
+    await sync({
       alertKey,
       category: 'inventory',
       severity: 'warning',
@@ -186,6 +205,6 @@ export async function generateOperationalAlerts(): Promise<void> {
     });
   }
 
-  // 6. RESOLVE ALERTS THAT ARE NO LONGER ACTIVE
-  await resolveMissingAlerts(activeKeys);
+  // 6. RESOLVE ONLY THIS ORGANISATION'S INACTIVE ALERTS
+  await resolveMissingAlerts(organizationId, activeKeys);
 }

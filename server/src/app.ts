@@ -12,6 +12,7 @@ import dashboardRoutes from './routes/dashboard';
 import dataRoutes from './routes/data';
 import notificationRoutes from './routes/notifications';
 import governanceRoutes from './routes/governance';
+import organisationRoutes from './routes/organisations';
 
 import { notFound, errorHandler } from './middleware/errors';
 
@@ -20,10 +21,8 @@ export function createApp() {
 
   app.disable('x-powered-by');
 
-  // Security middleware
   app.use(helmet());
 
-  // Allowed frontend origins
   const allowedOrigins = [
     'http://localhost:5173',
     'http://localhost:4173',
@@ -35,12 +34,9 @@ export function createApp() {
       : []),
   ];
 
-  // CORS configuration
   app.use(
     cors({
       origin: (origin, callback) => {
-        // Allow requests without an Origin header
-        // (for example, health checks and server-to-server requests)
         if (!origin || allowedOrigins.includes(origin)) {
           return callback(null, true);
         }
@@ -54,7 +50,6 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
-  // Rate limiting
   app.use(
     rateLimit({
       windowMs: 15 * 60 * 1000,
@@ -64,7 +59,6 @@ export function createApp() {
     })
   );
 
-  // Health Check
   app.get('/api/health', (_req, res) => {
     res.status(200).json({
       success: true,
@@ -74,7 +68,6 @@ export function createApp() {
     });
   });
 
-  // API Routes
   app.use('/api/auth', authRoutes);
   app.use('/api/users', userRoutes);
   app.use('/api/resources', resourceRoutes);
@@ -82,8 +75,8 @@ export function createApp() {
   app.use('/api/data', dataRoutes);
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/governance', governanceRoutes);
+  app.use('/api/organisations', organisationRoutes);
 
-  // Error Handling
   app.use(notFound);
   app.use(errorHandler);
 

@@ -1,7 +1,8 @@
 
 import { Router } from 'express';
+import { Types } from 'mongoose';
 
-import { authenticate } from '../middleware/auth';
+import { authenticate, authorize } from '../middleware/auth';
 
 import {
   AircraftRecord,
@@ -19,11 +20,47 @@ const router = Router();
 
 router.use(authenticate);
 
-// DASHBOARD OVERVIEW
-router.get('/overview', async (_req, res, next) => {
+router.use(
+  authorize(
+    'organization_admin',
+    'data_manager',
+    'analyst',
+    'viewer',
+    'auditor'
+  )
+);
+
+function getOrganizationId(
+  req: Parameters<Parameters<typeof router.get>[1]>[0]
+): string {
+  const organizationId = req.user?.organizationId;
+
+  if (!organizationId || !Types.ObjectId.isValid(organizationId)) {
+    throw new Error('Valid organisation context is required');
+  }
+
+  return organizationId;
+}
+
+// GET /api/dashboard/overview
+router.get('/overview', async (req, res, next) => {
   try {
-    // Generate and synchronize intelligent alerts
-    await generateOperationalAlerts();
+    const organizationId = getOrganizationId(req);
+
+    // Aggregation pipelines do not automatically cast strings to ObjectIds.
+    const organizationObjectId = new Types.ObjectId(organizationId);
+
+    // Use ObjectId for aggregation $match stages.
+    const aggregateScope = {
+      organizationId: organizationObjectId
+    };
+
+    // Keep normal Mongoose query scope.
+    const queryScope = {
+      organizationId
+    };
+
+    await generateOperationalAlerts(organizationId);
 
     const [
       aircraft,
@@ -35,6 +72,7 @@ router.get('/overview', async (_req, res, next) => {
       recentActivity
     ] = await Promise.all([
       AircraftRecord.aggregate([
+        { $match: aggregateScope },
         {
           $group: {
             _id: null,
@@ -53,6 +91,7 @@ router.get('/overview', async (_req, res, next) => {
       ]),
 
       CrewRecord.aggregate([
+        { $match: aggregateScope },
         {
           $group: {
             _id: null,
@@ -76,6 +115,7 @@ router.get('/overview', async (_req, res, next) => {
       ]),
 
       MaintenanceRecord.aggregate([
+        { $match: aggregateScope },
         {
           $group: {
             _id: '$status',
@@ -86,6 +126,7 @@ router.get('/overview', async (_req, res, next) => {
       ]),
 
       InventoryRecord.aggregate([
+        { $match: aggregateScope },
         {
           $group: {
             _id: null,
@@ -93,7 +134,12 @@ router.get('/overview', async (_req, res, next) => {
             lowStock: {
               $sum: {
                 $cond: [
-                  { $lte: ['$availableQuantity', '$minimumThreshold'] },
+                  {
+                    $lte: [
+                      '$availableQuantity',
+                      '$minimumThreshold'
+                    ]
+                  },
                   1,
                   0
                 ]
@@ -103,49 +149,67 @@ router.get('/overview', async (_req, res, next) => {
         }
       ]),
 
-      DataSource.countDocuments({ status: 'active' }),
+      DataSource.countDocuments({
+        ...queryScope,
+        status: 'active'
+      }),
 
       Notification.countDocuments({
+        ...queryScope,
         isRead: false,
         isActive: true
       }),
 
-      AuditLog.find()
-        .sort({ occurredAt: -1 })
+      AuditLog.find(queryScope)
+        .sort({ occurredAt: -1, _id: -1 })
         .limit(8)
         .lean()
     ]);
 
-    const a = aircraft[0] ?? { total: 0, available: 0 };
-    const c = crew[0] ?? { total: 0, available: 0 };
-    const i = inventory[0] ?? { items: 0, lowStock: 0 };
+    const aircraftData = aircraft[0] ?? {
+      total: 0,
+      available: 0
+    };
+
+    const crewData = crew[0] ?? {
+      total: 0,
+      available: 0
+    };
+
+    const inventoryData = inventory[0] ?? {
+      items: 0,
+      lowStock: 0
+    };
 
     return res.json({
       success: true,
-
       data: {
         resources: {
           aircraft: {
-            total: a.total,
-            available: a.available,
-            availabilityPercent: a.total
-              ? Math.round((a.available / a.total) * 100)
+            total: aircraftData.total,
+            available: aircraftData.available,
+            availabilityPercent: aircraftData.total
+              ? Math.round(
+                  (aircraftData.available / aircraftData.total) * 100
+                )
               : 0
           },
 
           crew: {
-            total: c.total,
-            available: c.available,
-            availabilityPercent: c.total
-              ? Math.round((c.available / c.total) * 100)
+            total: crewData.total,
+            available: crewData.available,
+            availabilityPercent: crewData.total
+              ? Math.round(
+                  (crewData.available / crewData.total) * 100
+                )
               : 0
           },
 
           maintenance,
 
           inventory: {
-            items: i.items,
-            lowStock: i.lowStock
+            items: inventoryData.items,
+            lowStock: inventoryData.lowStock
           }
         },
 
@@ -156,20 +220,33 @@ router.get('/overview', async (_req, res, next) => {
         classification: 'synthetic administrative data'
       }
     });
-  } catch (e) {
-    next(e);
+  } catch (error) {
+    next(error);
   }
 });
 
-// DASHBOARD ANALYTICS
-router.get('/analytics', async (_req, res, next) => {
+// GET /api/dashboard/analytics
+router.get('/analytics', async (req, res, next) => {
   try {
+    const organizationId = getOrganizationId(req);
+
+    const organizationObjectId = new Types.ObjectId(organizationId);
+
+    const aggregateScope = {
+      organizationId: organizationObjectId
+    };
+
+    const queryScope = {
+      organizationId
+    };
+
     const [
       aircraft,
       maintenance,
       inventory
     ] = await Promise.all([
       AircraftRecord.aggregate([
+        { $match: aggregateScope },
         {
           $group: {
             _id: '$availabilityStatus',
@@ -179,6 +256,7 @@ router.get('/analytics', async (_req, res, next) => {
       ]),
 
       MaintenanceRecord.aggregate([
+        { $match: aggregateScope },
         {
           $group: {
             _id: '$status',
@@ -188,8 +266,10 @@ router.get('/analytics', async (_req, res, next) => {
         }
       ]),
 
-      InventoryRecord.find()
-        .select('itemCode category availableQuantity minimumThreshold')
+      InventoryRecord.find(queryScope)
+        .select(
+          'itemCode category availableQuantity minimumThreshold'
+        )
         .lean()
     ]);
 
@@ -201,8 +281,8 @@ router.get('/analytics', async (_req, res, next) => {
         inventory
       }
     });
-  } catch (e) {
-    next(e);
+  } catch (error) {
+    next(error);
   }
 });
 

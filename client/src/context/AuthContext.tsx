@@ -15,6 +15,7 @@ import api, {
 
 export type UserRole =
   | 'system_admin'
+  | 'organization_admin'
   | 'data_manager'
   | 'analyst'
   | 'viewer'
@@ -25,6 +26,8 @@ export interface AuthUser {
   name: string;
   email: string;
   role: UserRole;
+  organizationId?: string;
+  organizationName?: string;
 }
 
 interface AuthContextType {
@@ -35,40 +38,51 @@ interface AuthContextType {
   updateUser: (updatedUser: AuthUser) => void;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const AuthContext = createContext<AuthContextType | undefined>(
+  undefined
+);
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({
+  children
+}: {
+  children: ReactNode;
+}) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // LOGIN
-  const login = useCallback(async (email: string, password: string) => {
-    try {
-      const response = await api.post('/auth/login', {
-        email,
-        password,
-      });
+  const login = useCallback(
+    async (email: string, password: string) => {
+      try {
+        const response = await api.post('/auth/login', {
+          email,
+          password
+        });
 
-      const data = response.data.data;
+        const data = response.data.data;
 
-      if (!data?.accessToken || !data?.user) {
-        throw new Error('Invalid login response from server.');
+        if (!data?.accessToken || !data?.user) {
+          throw new Error(
+            'Invalid login response from server.'
+          );
+        }
+
+        setAccessToken(data.accessToken);
+        setUser(data.user as AuthUser);
+      } catch (error: any) {
+        console.error('LOGIN ERROR:', error);
+        throw error;
       }
+    },
+    []
+  );
 
-      setAccessToken(data.accessToken);
-      setUser(data.user);
-    } catch (error: any) {
-      console.error('LOGIN ERROR:', error);
-      throw error;
-    }
-  }, []);
+  const updateUser = useCallback(
+    (updatedUser: AuthUser) => {
+      setUser(updatedUser);
+    },
+    []
+  );
 
-  // UPDATE USER IN GLOBAL AUTH STATE
-  const updateUser = useCallback((updatedUser: AuthUser) => {
-    setUser(updatedUser);
-  }, []);
-
-  // LOGOUT
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
@@ -80,7 +94,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // RESTORE SESSION
   useEffect(() => {
     let active = true;
 
@@ -93,11 +106,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const data = response.data.data;
 
         if (!data?.accessToken || !data?.user) {
-          throw new Error('Invalid session response from server.');
+          throw new Error(
+            'Invalid session response from server.'
+          );
         }
 
         setAccessToken(data.accessToken);
-        setUser(data.user);
+        setUser(data.user as AuthUser);
       } catch (error) {
         console.error('SESSION RESTORE ERROR:', error);
 
@@ -126,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         login,
         logout,
-        updateUser,
+        updateUser
       }}
     >
       {children}
@@ -138,7 +153,9 @@ export function useAuth() {
   const context = useContext(AuthContext);
 
   if (!context) {
-    throw new Error('useAuth must be used inside AuthProvider');
+    throw new Error(
+      'useAuth must be used inside AuthProvider'
+    );
   }
 
   return context;

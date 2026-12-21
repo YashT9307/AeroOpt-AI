@@ -45,12 +45,20 @@ interface AircraftMonitorItem {
 
 interface CriticalNotification {
   _id: string;
-  severity: 'critical' | 'warning' | 'info' | string;
+  severity: string;
   title: string;
   message: string;
   isRead: boolean;
   isActive: boolean;
   createdAt?: string;
+}
+
+interface PlatformStats {
+  total: number;
+  pending: number;
+  active: number;
+  rejected: number;
+  suspended: number;
 }
 
 interface Overview {
@@ -123,14 +131,13 @@ function saveSeenAlertId(id: string) {
   try {
     const ids = getSeenAlertIds();
     if (!ids.includes(id)) {
-      // Keep the latest 100 IDs to avoid unlimited local storage growth.
       localStorage.setItem(
         SEEN_ALERTS_KEY,
         JSON.stringify([...ids, id].slice(-100)),
       );
     }
   } catch {
-    // Popup functionality should continue even if browser storage is unavailable.
+    // Ignore unavailable browser storage.
   }
 }
 
@@ -144,7 +151,7 @@ function StatCard({
   accent: string;
 }) {
   return (
-    <article className="group relative overflow-hidden rounded-2xl border border-sky-400/15 bg-slate-950/75 p-5 shadow-[0_12px_40px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:border-sky-300/40 hover:shadow-[0_18px_48px_rgba(14,165,233,0.10)]">
+    <article className="group relative overflow-hidden rounded-2xl border border-sky-400/15 bg-slate-950/75 p-5 shadow-[0_12px_40px_rgba(0,0,0,0.22)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:border-sky-300/40">
       <div
         className="absolute -right-8 -top-8 h-28 w-28 rounded-full opacity-10 blur-2xl"
         style={{ background: accent }}
@@ -152,10 +159,15 @@ function StatCard({
       <div className="relative flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-slate-400">{title}</p>
-          <h3 className="mt-3 text-3xl font-bold tracking-tight text-white">{value}</h3>
+          <h3 className="mt-3 text-3xl font-bold tracking-tight text-white">
+            {value}
+          </h3>
           <p className="mt-2 text-xs text-slate-400">{subtitle}</p>
         </div>
-        <div className="rounded-xl border border-white/5 p-3" style={{ background: `${accent}18` }}>
+        <div
+          className="rounded-xl border border-white/5 p-3"
+          style={{ background: `${accent}18` }}
+        >
           <Icon className="h-6 w-6" style={{ color: accent }} />
         </div>
       </div>
@@ -173,7 +185,7 @@ function Panel({
   action?: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-sky-400/15 bg-slate-950/75 p-5 shadow-[0_12px_40px_rgba(0,0,0,0.2)] backdrop-blur-xl transition-colors duration-300 hover:border-sky-300/25">
+    <section className="rounded-2xl border border-sky-400/15 bg-slate-950/75 p-5 shadow-[0_12px_40px_rgba(0,0,0,0.2)] backdrop-blur-xl">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="rounded-lg bg-sky-400/10 p-2">
@@ -181,7 +193,9 @@ function Panel({
           </div>
           <div>
             <h3 className="font-semibold text-white">{title}</h3>
-            {subtitle && <p className="mt-1 text-xs text-slate-500">{subtitle}</p>}
+            {subtitle && (
+              <p className="mt-1 text-xs text-slate-500">{subtitle}</p>
+            )}
           </div>
         </div>
         {action}
@@ -195,12 +209,18 @@ export default function Dashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
+  const isSystemAdmin = user?.role === 'system_admin';
+
   const [overview, setOverview] = useState<Overview | null>(null);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
-  const [auditVerification, setAuditVerification] = useState<AuditVerification | null>(null);
-  const [aircraftRecords, setAircraftRecords] = useState<AircraftMonitorItem[]>([]);
+  const [auditVerification, setAuditVerification] =
+    useState<AuditVerification | null>(null);
+  const [aircraftRecords, setAircraftRecords] =
+    useState<AircraftMonitorItem[]>([]);
   const [aircraftTotal, setAircraftTotal] = useState(0);
   const [aircraftMonitorError, setAircraftMonitorError] = useState('');
+
+  const [platformStats, setPlatformStats] = useState<PlatformStats | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -209,8 +229,9 @@ export default function Dashboard() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Critical alert popup state.
-  const [criticalPopup, setCriticalPopup] = useState<CriticalNotification | null>(null);
+  const [criticalPopup, setCriticalPopup] =
+    useState<CriticalNotification | null>(null);
+
   const alertFetchInProgress = useRef(false);
   const refreshInProgress = useRef(false);
 
@@ -218,12 +239,23 @@ export default function Dashboard() {
     if (refreshInProgress.current) return;
 
     refreshInProgress.current = true;
+
     if (manual) setRefreshing(true);
     else setLoading(true);
 
     setError('');
 
     try {
+      // System Admin receives platform-level statistics only.
+      // No organisation-specific operational endpoints are called.
+      if (isSystemAdmin) {
+        const response = await api.get('/organisations/stats');
+
+        setPlatformStats(response.data.data);
+        setApiStatus('Connected');
+        return;
+      }
+
       const [overviewResponse, analyticsResponse] = await Promise.all([
         api.get('/dashboard/overview'),
         api.get('/dashboard/analytics'),
@@ -233,11 +265,11 @@ export default function Dashboard() {
       setAnalytics(analyticsResponse.data.data);
       setApiStatus('Connected');
 
-      // Aircraft monitoring has independent error handling.
       try {
         const aircraftResponse = await api.get('/resources/aircraft', {
           params: { page: 1, limit: 10 },
         });
+
         setAircraftRecords(aircraftResponse.data.data ?? []);
         setAircraftTotal(aircraftResponse.data.meta?.total ?? 0);
         setAircraftMonitorError('');
@@ -247,7 +279,6 @@ export default function Dashboard() {
         );
       }
 
-      // Audit verification has independent error handling.
       try {
         const auditResponse = await api.get('/governance/audit/verify');
         setAuditVerification(auditResponse.data.data);
@@ -257,7 +288,7 @@ export default function Dashboard() {
     } catch (err: any) {
       setError(
         err.response?.data?.message ||
-          'Unable to load dashboard data. Please try again.',
+        'Unable to load dashboard data. Please try again.',
       );
       setApiStatus('Unavailable');
     } finally {
@@ -265,47 +296,45 @@ export default function Dashboard() {
       setRefreshing(false);
       refreshInProgress.current = false;
     }
-  }, []);
+  }, [isSystemAdmin]);
 
-  // Fetch only active, unread critical notifications.
-  // This request is independent from the main dashboard API calls.
-const checkCriticalAlerts = useCallback(async () => {
-  if (alertFetchInProgress.current || criticalPopup) return;
+  const checkCriticalAlerts = useCallback(async () => {
+    if (
+      isSystemAdmin ||
+      alertFetchInProgress.current ||
+      criticalPopup
+    ) return;
 
-  alertFetchInProgress.current = true;
+    alertFetchInProgress.current = true;
 
-  try {
-    const response = await api.get('/notifications');
+    try {
+      const response = await api.get('/notifications');
+      const notifications: CriticalNotification[] =
+        response.data.data ?? [];
 
-    const notifications: CriticalNotification[] =
-      response.data.data ?? [];
+      const seenIds = getSeenAlertIds();
 
-    const seenIds = getSeenAlertIds();
+      const criticalAlerts = notifications
+        .filter((item) =>
+          item.severity?.toLowerCase() === 'critical' &&
+          item.isActive === true &&
+          !seenIds.includes(item._id)
+        )
+        .sort((a, b) =>
+          new Date(b.createdAt || 0).getTime() -
+          new Date(a.createdAt || 0).getTime()
+        );
 
-    const criticalAlerts = notifications
-      .filter((item) =>
-        item.severity?.toLowerCase() === 'critical' &&
-        item.isActive === true &&
-        !seenIds.includes(item._id)
-      )
-      .sort((a, b) => {
-        const dateA = new Date(a.createdAt || 0).getTime();
-        const dateB = new Date(b.createdAt || 0).getTime();
-
-        return dateB - dateA;
-      });
-
-    if (criticalAlerts.length > 0) {
-      setCriticalPopup(criticalAlerts[0]);
+      if (criticalAlerts.length > 0) {
+        setCriticalPopup(criticalAlerts[0]);
+      }
+    } catch (err) {
+      console.error('Critical alert check failed:', err);
+    } finally {
+      alertFetchInProgress.current = false;
     }
-  } catch (err) {
-    console.error('Critical alert check failed:', err);
-  } finally {
-    alertFetchInProgress.current = false;
-  }
-}, [criticalPopup]);
+  }, [criticalPopup, isSystemAdmin]);
 
-  // Initial dashboard load and automatic refresh every 10 seconds.
   useEffect(() => {
     loadDashboard();
 
@@ -316,8 +345,9 @@ const checkCriticalAlerts = useCallback(async () => {
     return () => window.clearInterval(refreshInterval);
   }, [loadDashboard]);
 
-  // Critical alerts are checked independently every 10 seconds.
   useEffect(() => {
+    if (isSystemAdmin) return;
+
     checkCriticalAlerts();
 
     const alertInterval = window.setInterval(() => {
@@ -325,24 +355,22 @@ const checkCriticalAlerts = useCallback(async () => {
     }, 10000);
 
     return () => window.clearInterval(alertInterval);
-  }, [checkCriticalAlerts]);
+  }, [checkCriticalAlerts, isSystemAdmin]);
 
   function handleDismissCriticalAlert() {
-  if (criticalPopup) {
-    saveSeenAlertId(criticalPopup._id);
+    if (criticalPopup) {
+      saveSeenAlertId(criticalPopup._id);
+    }
+    setCriticalPopup(null);
   }
 
-  setCriticalPopup(null);
-}
-
-function handleViewCriticalAlert() {
-  if (criticalPopup) {
-    saveSeenAlertId(criticalPopup._id);
+  function handleViewCriticalAlert() {
+    if (criticalPopup) {
+      saveSeenAlertId(criticalPopup._id);
+    }
+    setCriticalPopup(null);
+    navigate('/notifications');
   }
-
-  setCriticalPopup(null);
-  navigate('/notifications');
-}
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -353,6 +381,8 @@ function handleViewCriticalAlert() {
       setLoggingOut(false);
     }
   }
+
+  const firstName = user?.name?.trim().split(/\s+/)[0] || 'Arjun';
 
   const aircraft = overview?.resources.aircraft;
   const crew = overview?.resources.crew;
@@ -390,8 +420,6 @@ function handleViewCriticalAlert() {
       item.maintenanceStatus === 'in_progress',
   ).length;
 
-  const firstName = user?.name?.trim().split(/\s+/)[0] || 'Arjun';
-
   const navigation = [
     { label: 'Dashboard', icon: LayoutDashboard, active: true },
     { label: 'Fleet Management', icon: Plane },
@@ -416,13 +444,184 @@ function handleViewCriticalAlert() {
       Analytics: '/analytics',
       Reports: '/reports',
       Notifications: '/notifications',
-       Settings: '/settings',
+      Settings: '/settings',
     };
 
     const route = routes[label];
     if (route) navigate(route);
     setMobileMenuOpen(false);
   }
+
+  // =========================================================
+  // SYSTEM ADMIN PLATFORM DASHBOARD
+  // =========================================================
+
+  if (isSystemAdmin) {
+    return (
+      <main className="min-h-screen bg-[#030b18] text-slate-100">
+        <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_right,rgba(14,116,144,0.16),transparent_38%)]">
+          <header className="flex min-h-16 items-center justify-between border-b border-sky-400/10 bg-[#061326]/90 px-5 sm:px-8">
+            <div className="flex items-center gap-3">
+              <img
+                src="/aeroopt-logo.webp"
+                alt="AeroOpt AI"
+                className="h-12 w-16 object-contain"
+              />
+              <div>
+                <h1 className="font-bold text-white">
+                  Platform Command Center
+                </h1>
+                <p className="text-xs text-slate-500">
+                  System Administration
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="hidden text-xs text-emerald-300 sm:block">
+                ● {apiStatus}
+              </span>
+              <span className="hidden text-sm text-slate-300 sm:block">
+                {user?.name} · System Admin
+              </span>
+              <button
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="rounded-lg border border-rose-400/20 px-3 py-2 text-sm text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
+              >
+                <LogOut className="mr-2 inline h-4 w-4" />
+                {loggingOut ? 'Signing out...' : 'Logout'}
+              </button>
+            </div>
+          </header>
+
+          <div className="mx-auto max-w-7xl space-y-7 p-5 sm:p-8">
+            <section
+              className="relative overflow-hidden rounded-3xl border border-sky-300/20 bg-[#0a1d35] p-8 shadow-xl sm:p-12"
+              style={{
+                backgroundImage:
+                  "linear-gradient(90deg,rgba(3,11,24,.97),rgba(3,11,24,.65)),url('/fighter-jet-bg.jpg')",
+                backgroundPosition: 'center',
+                backgroundSize: 'cover',
+              }}
+            >
+              <div className="relative">
+                <span className="rounded-full border border-sky-300/20 bg-sky-300/10 px-3 py-1 text-xs text-sky-200">
+                  PLATFORM ADMINISTRATION
+                </span>
+                <h2 className="mt-5 text-3xl font-bold text-white sm:text-5xl">
+                  Hello {firstName} 👋
+                </h2>
+                <p className="mt-3 max-w-xl text-sm text-slate-300 sm:text-base">
+                  Manage aviation organisations, review applications and
+                  monitor the AeroOpt AI platform from one central command
+                  center.
+                </p>
+
+                <button
+                  onClick={() => loadDashboard(true)}
+                  disabled={loading || refreshing}
+                  className="mt-6 inline-flex items-center gap-2 rounded-xl border border-sky-300/30 bg-sky-400/10 px-4 py-2.5 text-sm font-semibold text-sky-200 hover:bg-sky-400/20 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
+                  />
+                  Refresh Platform Data
+                </button>
+              </div>
+            </section>
+
+            {error && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-300">
+                <span>{error}</span>
+                <button
+                  onClick={() => loadDashboard(true)}
+                  className="font-semibold underline"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {loading ? (
+              <div className="rounded-2xl border border-sky-400/15 bg-slate-950/75 p-12 text-center text-slate-400">
+                <RefreshCw className="mx-auto mb-3 h-6 w-6 animate-spin text-sky-300" />
+                Loading platform statistics...
+              </div>
+            ) : (
+              <>
+                <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  <StatCard
+                    title="Total Organisations"
+                    value={platformStats?.total ?? 0}
+                    subtitle="Registered platform organisations"
+                    icon={Database}
+                    accent="#38bdf8"
+                  />
+                  <StatCard
+                    title="Pending Applications"
+                    value={platformStats?.pending ?? 0}
+                    subtitle="Awaiting System Admin review"
+                    icon={Clock3}
+                    accent="#f59e0b"
+                  />
+                  <StatCard
+                    title="Active Organisations"
+                    value={platformStats?.active ?? 0}
+                    subtitle="Approved organisations"
+                    icon={CheckCircle2}
+                    accent="#34d399"
+                  />
+                  <StatCard
+                    title="Rejected Applications"
+                    value={platformStats?.rejected ?? 0}
+                    subtitle="Rejected organisation applications"
+                    icon={CircleAlert}
+                    accent="#f87171"
+                  />
+                  <StatCard
+                    title="Suspended Organisations"
+                    value={platformStats?.suspended ?? 0}
+                    subtitle="Currently suspended organisations"
+                    icon={ShieldCheck}
+                    accent="#a78bfa"
+                  />
+                </section>
+
+                <Panel
+                  title="Organisation Management"
+                  subtitle="Platform-level onboarding and administration"
+                  icon={Database}
+                >
+                  <p className="text-sm leading-6 text-slate-400">
+                    Review new aviation organisation applications, approve
+                    organisations and manage administrator invitations.
+                  </p>
+
+                  <button
+                    onClick={() => navigate('/organisations')}
+                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-sky-500 px-5 py-3 text-sm font-bold text-white transition hover:bg-sky-400"
+                  >
+                    <Users className="h-4 w-4" />
+                    Manage Organisations
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </Panel>
+              </>
+            )}
+
+            <footer className="border-t border-white/5 py-5 text-xs text-slate-600">
+              AeroOpt AI · Platform Administration · System Admin
+            </footer>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // =========================================================
+  // ORGANISATION OPERATIONAL DASHBOARD
+  // =========================================================
 
   return (
     <main className="min-h-screen overflow-x-hidden bg-[#030b18] text-slate-100">
@@ -445,6 +644,7 @@ function handleViewCriticalAlert() {
           <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
             {navigation.map((item) => {
               const Icon = item.icon;
+
               return (
                 <button
                   key={item.label}
@@ -456,7 +656,11 @@ function handleViewCriticalAlert() {
                       : 'text-slate-400 hover:bg-white/5 hover:text-white'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${item.active ? 'text-sky-300' : ''}`} />
+                  <Icon
+                    className={`h-4 w-4 ${
+                      item.active ? 'text-sky-300' : ''
+                    }`}
+                  />
                   {item.label}
 
                   {item.label === 'Notifications' &&
@@ -476,7 +680,9 @@ function handleViewCriticalAlert() {
                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                 System {apiStatus === 'Connected' ? 'Online' : apiStatus}
               </div>
-              <p className="mt-1 text-xs text-slate-500">AeroOpt services status</p>
+              <p className="mt-1 text-xs text-slate-500">
+                AeroOpt services status
+              </p>
             </div>
 
             <button
@@ -506,11 +712,15 @@ function handleViewCriticalAlert() {
                 onClick={() => setMobileMenuOpen((value) => !value)}
                 aria-label="Toggle navigation"
               >
-                {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+                {mobileMenuOpen
+                  ? <X className="h-5 w-5" />
+                  : <Menu className="h-5 w-5" />}
               </button>
 
               <div>
-                <p className="text-sm font-semibold text-white">Command Center</p>
+                <p className="text-sm font-semibold text-white">
+                  Command Center
+                </p>
                 <p className="hidden text-[11px] text-slate-500 sm:block">
                   Aviation operations overview
                 </p>
@@ -538,7 +748,9 @@ function handleViewCriticalAlert() {
               </button>
 
               <div className="hidden text-right sm:block">
-                <p className="text-sm font-medium text-white">{user?.name || 'AeroOpt User'}</p>
+                <p className="text-sm font-medium text-white">
+                  {user?.name || 'AeroOpt User'}
+                </p>
                 <p className="text-[10px] capitalize text-sky-300">
                   {user?.role?.replace(/_/g, ' ') || 'User'}
                 </p>
@@ -551,7 +763,6 @@ function handleViewCriticalAlert() {
           </header>
 
           <div className="mx-auto max-w-[1600px] space-y-6 p-4 sm:p-7">
-            {/* HERO SECTION */}
             <section
               className="relative isolate flex min-h-[220px] items-end overflow-hidden rounded-3xl border border-sky-300/20 bg-[#0a1d35] p-6 shadow-[0_20px_70px_rgba(0,0,0,0.35)] sm:min-h-[260px] sm:p-9"
               style={{
@@ -574,8 +785,9 @@ function handleViewCriticalAlert() {
                 </h2>
 
                 <p className="mt-3 max-w-lg text-sm text-slate-300 sm:text-base">
-                  Welcome to your AeroOpt AI command center. Monitor fleet readiness,
-                  maintenance, personnel and inventory from one place.
+                  Welcome to your AeroOpt AI command center. Monitor fleet
+                  readiness, maintenance, personnel and inventory from one
+                  place.
                 </p>
 
                 <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -602,7 +814,6 @@ function handleViewCriticalAlert() {
               </button>
             </section>
 
-            {/* AVIATION VISUAL STRIP */}
             <section
               aria-label="Aviation visuals"
               className="relative overflow-hidden rounded-2xl border border-sky-400/20 bg-[#061326] p-1.5 shadow-[0_16px_50px_rgba(0,0,0,0.30)]"
@@ -627,33 +838,59 @@ function handleViewCriticalAlert() {
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#020817]/95 via-[#020817]/10 to-transparent" />
                     <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3">
-                      <span className="text-xs font-semibold tracking-wide text-white drop-shadow sm:text-sm">
+                      <span className="text-xs font-semibold tracking-wide text-white sm:text-sm">
                         {visual.title}
                       </span>
-                      <span className="mb-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300 shadow-[0_0_10px_#67e8f9]" />
+                      <span className="mb-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
                     </div>
                   </article>
                 ))}
               </div>
             </section>
 
-            {/* SUMMARY CARDS */}
             <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <StatCard title="Aircraft Fleet" value={aircraft?.total ?? 0}
-                subtitle={`${aircraft?.available ?? 0} currently available`} icon={Plane} accent="#38bdf8" />
-              <StatCard title="Crew Personnel" value={crew?.total ?? 0}
-                subtitle={`${crew?.available ?? 0} currently available`} icon={Users} accent="#34d399" />
-              <StatCard title="Maintenance Records"
-                value={overview?.resources.maintenance.reduce((sum, item) => sum + item.count, 0) ?? 0}
-                subtitle="Records across maintenance statuses" icon={Wrench} accent="#f59e0b" />
-              <StatCard title="Inventory Items" value={inventory?.items ?? 0}
-                subtitle={`${inventory?.lowStock ?? 0} low-stock items`} icon={Package} accent="#a78bfa" />
+              <StatCard
+                title="Aircraft Fleet"
+                value={aircraft?.total ?? 0}
+                subtitle={`${aircraft?.available ?? 0} currently available`}
+                icon={Plane}
+                accent="#38bdf8"
+              />
+              <StatCard
+                title="Crew Personnel"
+                value={crew?.total ?? 0}
+                subtitle={`${crew?.available ?? 0} currently available`}
+                icon={Users}
+                accent="#34d399"
+              />
+              <StatCard
+                title="Maintenance Records"
+                value={
+                  overview?.resources.maintenance.reduce(
+                    (sum, item) => sum + item.count,
+                    0,
+                  ) ?? 0
+                }
+                subtitle="Records across maintenance statuses"
+                icon={Wrench}
+                accent="#f59e0b"
+              />
+              <StatCard
+                title="Inventory Items"
+                value={inventory?.items ?? 0}
+                subtitle={`${inventory?.lowStock ?? 0} low-stock items`}
+                icon={Package}
+                accent="#a78bfa"
+              />
             </section>
 
             {error && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-200">
                 <span>{error}</span>
-                <button onClick={() => loadDashboard(true)} className="font-semibold underline">
+                <button
+                  onClick={() => loadDashboard(true)}
+                  className="font-semibold underline"
+                >
                   Retry
                 </button>
               </div>
@@ -666,133 +903,188 @@ function handleViewCriticalAlert() {
               </div>
             ) : (
               <>
-                {/* CHARTS AND AUDIT */}
                 <section className="grid gap-5 xl:grid-cols-3">
-                  <div className="xl:col-span-1">
-                    <Panel title="Fleet Status Overview"
-                      subtitle="Aircraft distribution by status" icon={BarChart3}>
-                      <div className="h-64">
-                        {aircraftChart.length ? (
-                          <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                              <Pie data={aircraftChart} dataKey="value" nameKey="name"
-                                cx="50%" cy="48%" innerRadius={55} outerRadius={88} paddingAngle={3}>
-                                {aircraftChart.map((_, index) => (
-                                  <Cell key={index} fill={COLORS[index % COLORS.length]} />
-                                ))}
-                              </Pie>
-                              <Tooltip contentStyle={{
-                                background: '#071629', border: '1px solid #164e63',
-                                borderRadius: 10, color: '#fff',
-                              }} />
-                              <Legend />
-                            </PieChart>
-                          </ResponsiveContainer>
-                        ) : (
-                          <div className="grid h-full place-items-center text-sm text-slate-500">
-                            No aircraft analytics available
-                          </div>
-                        )}
-                      </div>
-                    </Panel>
-                  </div>
+                  <Panel
+                    title="Fleet Status Overview"
+                    subtitle="Aircraft distribution by status"
+                    icon={BarChart3}
+                  >
+                    <div className="h-64">
+                      {aircraftChart.length ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={aircraftChart}
+                              dataKey="value"
+                              nameKey="name"
+                              cx="50%"
+                              cy="48%"
+                              innerRadius={55}
+                              outerRadius={88}
+                              paddingAngle={3}
+                            >
+                              {aircraftChart.map((_, index) => (
+                                <Cell
+                                  key={index}
+                                  fill={COLORS[index % COLORS.length]}
+                                />
+                              ))}
+                            </Pie>
+                            <Tooltip
+                              contentStyle={{
+                                background: '#071629',
+                                border: '1px solid #164e63',
+                                borderRadius: 10,
+                                color: '#fff',
+                              }}
+                            />
+                            <Legend />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="grid h-full place-items-center text-sm text-slate-500">
+                          No aircraft analytics available
+                        </div>
+                      )}
+                    </div>
+                  </Panel>
 
-                  <div className="xl:col-span-1">
-                    <Panel title="Maintenance Trends"
-                      subtitle="Maintenance records by status" icon={Wrench}>
-                      <div className="h-64">
-                        {maintenanceChart.length ? (
-                          <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={maintenanceChart}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-                              <XAxis dataKey="status" stroke="#94a3b8" fontSize={10} />
-                              <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
-                              <Tooltip contentStyle={{
-                                background: '#071629', border: '1px solid #164e63',
-                                borderRadius: 10, color: '#fff',
-                              }} />
-                              <Bar dataKey="records" fill="#38bdf8"
-                                radius={[7, 7, 0, 0]} maxBarSize={52} />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        ) : (
-                          <div className="grid h-full place-items-center text-sm text-slate-500">
-                            No maintenance records available
-                          </div>
-                        )}
-                      </div>
-                    </Panel>
-                  </div>
+                  <Panel
+                    title="Maintenance Trends"
+                    subtitle="Maintenance records by status"
+                    icon={Wrench}
+                  >
+                    <div className="h-64">
+                      {maintenanceChart.length ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={maintenanceChart}>
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              stroke="#1e3a5f"
+                            />
+                            <XAxis
+                              dataKey="status"
+                              stroke="#94a3b8"
+                              fontSize={10}
+                            />
+                            <YAxis
+                              stroke="#94a3b8"
+                              fontSize={11}
+                              allowDecimals={false}
+                            />
+                            <Tooltip
+                              contentStyle={{
+                                background: '#071629',
+                                border: '1px solid #164e63',
+                                borderRadius: 10,
+                                color: '#fff',
+                              }}
+                            />
+                            <Bar
+                              dataKey="records"
+                              fill="#38bdf8"
+                              radius={[7, 7, 0, 0]}
+                              maxBarSize={52}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="grid h-full place-items-center text-sm text-slate-500">
+                          No maintenance records available
+                        </div>
+                      )}
+                    </div>
+                  </Panel>
 
-                  <div className="xl:col-span-1">
-                    <Panel title="Audit Integrity"
-                      subtitle="Hash-chain verification status" icon={ShieldCheck}>
-                      {auditVerification ? (
-                        <div className="space-y-4">
-                          <div className={`flex items-center gap-3 rounded-xl border p-4 ${
+                  <Panel
+                    title="Audit Integrity"
+                    subtitle="Hash-chain verification status"
+                    icon={ShieldCheck}
+                  >
+                    {auditVerification ? (
+                      <div className="space-y-4">
+                        <div
+                          className={`flex items-center gap-3 rounded-xl border p-4 ${
                             auditVerification.valid
                               ? 'border-emerald-400/20 bg-emerald-400/10'
                               : 'border-rose-400/20 bg-rose-400/10'
-                          }`}>
-                            {auditVerification.valid
-                              ? <CheckCircle2 className="h-8 w-8 text-emerald-300" />
-                              : <CircleAlert className="h-8 w-8 text-rose-300" />}
-                            <div>
-                              <p className={`font-semibold ${
-                                auditVerification.valid ? 'text-emerald-300' : 'text-rose-300'
-                              }`}>
-                                {auditVerification.valid ? 'Hash Chain Valid' : 'Integrity Check Failed'}
-                              </p>
-                              <p className="mt-1 text-xs text-slate-400">
-                                {auditVerification.verified} version 2 hashes verified
-                              </p>
-                            </div>
+                          }`}
+                        >
+                          {auditVerification.valid
+                            ? <CheckCircle2 className="h-8 w-8 text-emerald-300" />
+                            : <CircleAlert className="h-8 w-8 text-rose-300" />}
+                          <div>
+                            <p
+                              className={`font-semibold ${
+                                auditVerification.valid
+                                  ? 'text-emerald-300'
+                                  : 'text-rose-300'
+                              }`}
+                            >
+                              {auditVerification.valid
+                                ? 'Hash Chain Valid'
+                                : 'Integrity Check Failed'}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              {auditVerification.verified} version 2 hashes verified
+                            </p>
                           </div>
-                          <div className="grid grid-cols-2 gap-3">
-                            <div className="rounded-xl bg-white/5 p-3">
-                              <p className="text-xs text-slate-500">Total records</p>
-                              <p className="mt-1 text-2xl font-bold text-white">
-                                {auditVerification.total}
-                              </p>
-                            </div>
-                            <div className="rounded-xl bg-white/5 p-3">
-                              <p className="text-xs text-slate-500">Legacy records</p>
-                              <p className="mt-1 text-2xl font-bold text-amber-300">
-                                {auditVerification.legacyUnverified}
-                              </p>
-                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="rounded-xl bg-white/5 p-3">
+                            <p className="text-xs text-slate-500">Total records</p>
+                            <p className="mt-1 text-2xl font-bold text-white">
+                              {auditVerification.total}
+                            </p>
                           </div>
-                          <p className="text-xs leading-5 text-slate-500">
-                            Legacy records have linked-chain checks only; their original
-                            entry hashes are not independently verified.
-                          </p>
+                          <div className="rounded-xl bg-white/5 p-3">
+                            <p className="text-xs text-slate-500">Legacy records</p>
+                            <p className="mt-1 text-2xl font-bold text-amber-300">
+                              {auditVerification.legacyUnverified}
+                            </p>
+                          </div>
                         </div>
-                      ) : (
-                        <div className="rounded-xl border border-slate-700 bg-white/[0.03] p-4 text-sm text-slate-400">
-                          Audit verification is unavailable for this account or could not be loaded.
-                        </div>
-                      )}
-                    </Panel>
-                  </div>
+
+                        <p className="text-xs leading-5 text-slate-500">
+                          Legacy records have linked-chain checks only; their
+                          original entry hashes are not independently verified.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-slate-700 bg-white/[0.03] p-4 text-sm text-slate-400">
+                        Audit verification is unavailable for this account or
+                        could not be loaded.
+                      </div>
+                    )}
+                  </Panel>
                 </section>
 
-                {/* LOW STOCK AND AUDIT ACTIVITY */}
                 <section className="grid gap-5 lg:grid-cols-2">
-                  <Panel title="Low Stock Inventory"
-                    subtitle="Items at or below minimum threshold" icon={AlertTriangle}
+                  <Panel
+                    title="Low Stock Inventory"
+                    subtitle="Items at or below minimum threshold"
+                    icon={AlertTriangle}
                     action={
                       <span className="rounded-full border border-amber-400/20 bg-amber-400/10 px-3 py-1 text-xs text-amber-300">
                         {lowStockItems.length} items
                       </span>
-                    }>
+                    }
+                  >
                     {lowStockItems.length ? (
                       <div className="space-y-3">
                         {lowStockItems.slice(0, 6).map((item) => (
-                          <div key={item.itemCode}
-                            className="flex items-center justify-between gap-3 border-b border-white/5 pb-3 last:border-0">
+                          <div
+                            key={item.itemCode}
+                            className="flex items-center justify-between gap-3 border-b border-white/5 pb-3 last:border-0"
+                          >
                             <div>
-                              <p className="text-sm font-medium text-white">{item.itemCode}</p>
-                              <p className="mt-1 text-xs text-slate-500">{item.category}</p>
+                              <p className="text-sm font-medium text-white">
+                                {item.itemCode}
+                              </p>
+                              <p className="mt-1 text-xs text-slate-500">
+                                {item.category}
+                              </p>
                             </div>
                             <div className="text-right">
                               <p className="text-sm font-semibold text-amber-300">
@@ -812,19 +1104,25 @@ function handleViewCriticalAlert() {
                     )}
                   </Panel>
 
-                  <Panel title="Recent Audit Activity"
-                    subtitle="Latest recorded system events" icon={Clock3}>
+                  <Panel
+                    title="Recent Audit Activity"
+                    subtitle="Latest recorded system events"
+                    icon={Clock3}
+                  >
                     {overview?.recentActivity?.length ? (
                       <div className="space-y-4">
                         {overview.recentActivity.slice(0, 6).map((item, index) => (
-                          <div key={`${item.resourceId || 'activity'}-${index}`}
-                            className="flex items-start justify-between gap-3 border-b border-white/5 pb-3 last:border-0">
+                          <div
+                            key={`${item.resourceId || 'activity'}-${index}`}
+                            className="flex items-start justify-between gap-3 border-b border-white/5 pb-3 last:border-0"
+                          >
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium text-white">
                                 {(item.action || 'System activity').replace(/\./g, ' ')}
                               </p>
                               <p className="mt-1 text-xs capitalize text-slate-500">
-                                {item.resourceType || 'System'} · {(item.actorRole || 'User').replace(/_/g, ' ')}
+                                {item.resourceType || 'System'} ·{' '}
+                                {(item.actorRole || 'User').replace(/_/g, ' ')}
                               </p>
                             </div>
                             <p className="shrink-0 text-right text-[11px] text-slate-500">
@@ -841,8 +1139,8 @@ function handleViewCriticalAlert() {
                   </Panel>
                 </section>
 
-                {/* LIVE AVIATION MONITORING */}
-                <Panel title="Live Aviation Monitoring"
+                <Panel
+                  title="Live Aviation Monitoring"
                   subtitle="Latest aircraft records from AeroOpt database · Refreshes every 10 seconds"
                   icon={Activity}
                   action={
@@ -850,12 +1148,16 @@ function handleViewCriticalAlert() {
                       <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                       Monitoring
                     </span>
-                  }>
+                  }
+                >
                   {aircraftMonitorError ? (
                     <div className="rounded-xl border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-300">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <span>{aircraftMonitorError}</span>
-                        <button onClick={() => loadDashboard(true)} className="font-semibold underline">
+                        <button
+                          onClick={() => loadDashboard(true)}
+                          className="font-semibold underline"
+                        >
                           Retry
                         </button>
                       </div>
@@ -865,15 +1167,21 @@ function handleViewCriticalAlert() {
                       <div className="mb-5 grid gap-3 sm:grid-cols-3">
                         <div className="rounded-xl border border-emerald-400/15 bg-emerald-400/5 p-4">
                           <p className="text-xs text-slate-400">Available aircraft</p>
-                          <p className="mt-2 text-2xl font-bold text-emerald-300">{availableAircraftCount}</p>
+                          <p className="mt-2 text-2xl font-bold text-emerald-300">
+                            {availableAircraftCount}
+                          </p>
                         </div>
                         <div className="rounded-xl border border-rose-400/15 bg-rose-400/5 p-4">
                           <p className="text-xs text-slate-400">Unavailable aircraft</p>
-                          <p className="mt-2 text-2xl font-bold text-rose-300">{unavailableAircraftCount}</p>
+                          <p className="mt-2 text-2xl font-bold text-rose-300">
+                            {unavailableAircraftCount}
+                          </p>
                         </div>
                         <div className="rounded-xl border border-amber-400/15 bg-amber-400/5 p-4">
                           <p className="text-xs text-slate-400">Maintenance alerts</p>
-                          <p className="mt-2 text-2xl font-bold text-amber-300">{maintenanceAlertCount}</p>
+                          <p className="mt-2 text-2xl font-bold text-amber-300">
+                            {maintenanceAlertCount}
+                          </p>
                         </div>
                       </div>
 
@@ -881,7 +1189,9 @@ function handleViewCriticalAlert() {
                         <p className="text-sm text-slate-400">
                           Showing {aircraftRecords.length} of {aircraftTotal} aircraft records
                         </p>
-                        <span className="text-xs text-slate-500">MongoDB database monitoring</span>
+                        <span className="text-xs text-slate-500">
+                          MongoDB database monitoring
+                        </span>
                       </div>
 
                       {aircraftRecords.length > 0 ? (
@@ -899,29 +1209,39 @@ function handleViewCriticalAlert() {
                             </thead>
                             <tbody>
                               {aircraftRecords.map((item) => (
-                                <tr key={item._id}
-                                  className="border-b border-white/5 transition hover:bg-white/[0.03]">
-                                  <td className="px-3 py-4 font-semibold text-white">{item.resourceCode}</td>
-                                  <td className="px-3 py-4 text-slate-300">{item.category}</td>
+                                <tr
+                                  key={item._id}
+                                  className="border-b border-white/5 transition hover:bg-white/[0.03]"
+                                >
+                                  <td className="px-3 py-4 font-semibold text-white">
+                                    {item.resourceCode}
+                                  </td>
+                                  <td className="px-3 py-4 text-slate-300">
+                                    {item.category}
+                                  </td>
                                   <td className="px-3 py-4">
-                                    <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                                      item.availabilityStatus === 'available'
-                                        ? 'bg-emerald-400/10 text-emerald-300'
-                                        : item.availabilityStatus === 'unavailable'
-                                          ? 'bg-rose-400/10 text-rose-300'
-                                          : 'bg-amber-400/10 text-amber-300'
-                                    }`}>
+                                    <span
+                                      className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                                        item.availabilityStatus === 'available'
+                                          ? 'bg-emerald-400/10 text-emerald-300'
+                                          : item.availabilityStatus === 'unavailable'
+                                            ? 'bg-rose-400/10 text-rose-300'
+                                            : 'bg-amber-400/10 text-amber-300'
+                                      }`}
+                                    >
                                       {item.availabilityStatus.replace(/_/g, ' ')}
                                     </span>
                                   </td>
                                   <td className="px-3 py-4">
-                                    <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                                      item.maintenanceStatus === 'clear'
-                                        ? 'bg-emerald-400/10 text-emerald-300'
-                                        : item.maintenanceStatus === 'overdue'
-                                          ? 'bg-rose-400/10 text-rose-300'
-                                          : 'bg-amber-400/10 text-amber-300'
-                                    }`}>
+                                    <span
+                                      className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                                        item.maintenanceStatus === 'clear'
+                                          ? 'bg-emerald-400/10 text-emerald-300'
+                                          : item.maintenanceStatus === 'overdue'
+                                            ? 'bg-rose-400/10 text-rose-300'
+                                            : 'bg-amber-400/10 text-amber-300'
+                                      }`}
+                                    >
                                       {item.maintenanceStatus.replace(/_/g, ' ')}
                                     </span>
                                   </td>
@@ -945,7 +1265,6 @@ function handleViewCriticalAlert() {
                   )}
                 </Panel>
 
-                {/* APPLICATION MODULES */}
                 <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                   {[
                     { title: 'Fleet Management', description: 'Aircraft records and availability', icon: Plane },
@@ -957,8 +1276,11 @@ function handleViewCriticalAlert() {
                   ].map((module) => {
                     const Icon = module.icon;
                     const isClickable = [
-                      'Fleet Management', 'Crew Management', 'Maintenance',
-                      'Inventory', 'Governance',
+                      'Fleet Management',
+                      'Crew Management',
+                      'Maintenance',
+                      'Inventory',
+                      'Governance',
                     ].includes(module.title);
 
                     return (
@@ -968,7 +1290,10 @@ function handleViewCriticalAlert() {
                         tabIndex={isClickable ? 0 : undefined}
                         onClick={() => isClickable && handleNavigation(module.title)}
                         onKeyDown={(event) => {
-                          if (isClickable && (event.key === 'Enter' || event.key === ' ')) {
+                          if (
+                            isClickable &&
+                            (event.key === 'Enter' || event.key === ' ')
+                          ) {
                             event.preventDefault();
                             handleNavigation(module.title);
                           }
@@ -983,14 +1308,17 @@ function handleViewCriticalAlert() {
                           </div>
                           <ChevronRight className="h-4 w-4 text-slate-600 transition group-hover:translate-x-1 group-hover:text-sky-300" />
                         </div>
-                        <h3 className="mt-4 font-semibold text-white">{module.title}</h3>
-                        <p className="mt-1 text-xs leading-5 text-slate-500">{module.description}</p>
+                        <h3 className="mt-4 font-semibold text-white">
+                          {module.title}
+                        </h3>
+                        <p className="mt-1 text-xs leading-5 text-slate-500">
+                          {module.description}
+                        </p>
                       </article>
                     );
                   })}
                 </section>
 
-                {/* FOOTER */}
                 <footer className="flex flex-col justify-between gap-2 border-t border-white/5 py-4 text-xs text-slate-600 sm:flex-row">
                   <span>AeroOpt AI · Aviation Operations Platform</span>
                   <span>
@@ -1004,8 +1332,7 @@ function handleViewCriticalAlert() {
         </div>
       </div>
 
-      {/* CRITICAL ALERT POPUP */}
-      {criticalPopup && (
+      {!isSystemAdmin && criticalPopup && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
           role="alertdialog"
@@ -1037,7 +1364,10 @@ function handleViewCriticalAlert() {
               <h2 id="critical-alert-title" className="text-xl font-bold text-white">
                 {criticalPopup.title}
               </h2>
-              <p id="critical-alert-message" className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-300">
+              <p
+                id="critical-alert-message"
+                className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-300"
+              >
                 {criticalPopup.message}
               </p>
 

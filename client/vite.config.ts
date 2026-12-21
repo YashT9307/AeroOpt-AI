@@ -6,12 +6,15 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig({
   plugins: [
     react(),
+
     VitePWA({
       registerType: 'autoUpdate',
 
       includeAssets: [
         'aeroopt-logo.webp',
         'fighter-jet-bg.jpg',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
       ],
 
       manifest: {
@@ -23,15 +26,22 @@ export default defineConfig({
 
         theme_color: '#081321',
         background_color: '#081321',
+
         display: 'standalone',
         orientation: 'any',
         start_url: '/',
 
         icons: [
           {
-            src: '/aeroopt-logo.webp',
-            sizes: 'any',
-            type: 'image/webp',
+            src: '/pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
             purpose: 'any',
           },
         ],
@@ -47,6 +57,7 @@ export default defineConfig({
   ],
 
   server: {
+    host: '0.0.0.0',
     port: 5173,
     strictPort: true,
   },

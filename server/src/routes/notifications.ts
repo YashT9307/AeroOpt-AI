@@ -1,180 +1,314 @@
 
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { Types } from 'mongoose';
+
+import {
+  Notification
+} from '../models';
 
 import {
   authenticate,
   authorize
 } from '../middleware/auth';
 
-import { Notification } from '../models';
 import { writeAudit } from '../services/audit';
 
 const router = Router();
 
 router.use(authenticate);
 
-// GET NOTIFICATION HISTORY
-router.get('/', async (req, res, next) => {
-  try {
-    const filter: Record<string, unknown> = {};
+const tenantRoles = [
+  'organization_admin',
+  'data_manager',
+  'analyst',
+  'viewer',
+  'auditor'
+] as const;
 
-    if (req.query.unread === 'true') {
-      filter.isRead = false;
-    }
+function getOrganizationId(req: Request): string | null {
+  const organizationId = req.user?.organizationId;
 
-    if (req.query.active === 'true') {
-      filter.isActive = true;
-    }
-
-    if (req.query.active === 'false') {
-      filter.isActive = false;
-    }
-
-    if (
-      typeof req.query.category === 'string' &&
-      req.query.category.trim()
-    ) {
-      filter.category = req.query.category;
-    }
-
-    if (
-      typeof req.query.severity === 'string' &&
-      req.query.severity.trim()
-    ) {
-      filter.severity = req.query.severity;
-    }
-
-    const data = await Notification.find(filter)
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
-
-    return res.json({
-      success: true,
-      count: data.length,
-      data
-    });
-  } catch (e) {
-    next(e);
+  if (
+    !organizationId ||
+    !Types.ObjectId.isValid(organizationId)
+  ) {
+    return null;
   }
-});
+
+  return organizationId;
+}
+
+// GET NOTIFICATION HISTORY
+router.get(
+  '/',
+  authorize(...tenantRoles),
+  async (req, res, next) => {
+    try {
+      const organizationId = getOrganizationId(req);
+
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const page = Math.max(
+        1,
+        Number(req.query.page) || 1
+      );
+
+      const limit = Math.min(
+        100,
+        Math.max(1, Number(req.query.limit) || 50)
+      );
+
+      const filter: Record<string, unknown> = {
+        organizationId: new Types.ObjectId(organizationId)
+      };
+
+      if (req.query.severity) {
+        filter.severity = String(req.query.severity);
+      }
+
+      if (req.query.category) {
+        filter.category = String(req.query.category);
+      }
+
+      if (req.query.isRead !== undefined) {
+        const value = String(req.query.isRead);
+
+        if (value !== 'true' && value !== 'false') {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid isRead filter'
+          });
+        }
+
+        filter.isRead = value === 'true';
+      }
+
+      if (req.query.isActive !== undefined) {
+        const value = String(req.query.isActive);
+
+        if (value !== 'true' && value !== 'false') {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid isActive filter'
+          });
+        }
+
+        filter.isActive = value === 'true';
+      }
+
+      const [notifications, total] = await Promise.all([
+        Notification.find(filter)
+          .sort({
+            createdAt: -1,
+            _id: -1
+          })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .lean(),
+
+        Notification.countDocuments(filter)
+      ]);
+
+      return res.json({
+        success: true,
+        data: notifications,
+        meta: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit)
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 // GET NOTIFICATION SUMMARY
-router.get('/summary', async (_req, res, next) => {
-  try {
-    const [
-      unread,
-      active,
-      resolved,
-      critical
-    ] = await Promise.all([
-      Notification.countDocuments({ isRead: false }),
-      Notification.countDocuments({ isActive: true }),
-      Notification.countDocuments({ isActive: false }),
-      Notification.countDocuments({
-        isActive: true,
-        severity: 'critical'
-      })
-    ]);
+router.get(
+  '/summary',
+  authorize(...tenantRoles),
+  async (req, res, next) => {
+    try {
+      const organizationId = getOrganizationId(req);
 
-    return res.json({
-      success: true,
-      data: {
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const scope = {
+        organizationId: new Types.ObjectId(organizationId)
+      };
+
+      const [
+        total,
         unread,
         active,
-        resolved,
         critical
-      }
-    });
-  } catch (e) {
-    next(e);
-  }
-});
+      ] = await Promise.all([
+        Notification.countDocuments(scope),
 
-// ACKNOWLEDGE SINGLE NOTIFICATION
-router.patch('/:id/read', async (req, res, next) => {
-  try {
-    if (!Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid notification ID'
-      });
-    }
+        Notification.countDocuments({
+          ...scope,
+          isRead: false
+        }),
 
-    const item = await Notification.findByIdAndUpdate(
-      req.params.id,
-      {
-        $set: {
-          isRead: true,
-          acknowledgedAt: new Date(),
-          acknowledgedBy: req.user!.id
+        Notification.countDocuments({
+          ...scope,
+          isActive: true
+        }),
+
+        Notification.countDocuments({
+          ...scope,
+          severity: 'critical',
+          isActive: true
+        })
+      ]);
+
+      return res.json({
+        success: true,
+        data: {
+          total,
+          unread,
+          active,
+          critical
         }
-      },
-      {
-        new: true,
-        runValidators: true
-      }
-    );
-
-    if (!item) {
-      return res.status(404).json({
-        success: false,
-        message: 'Notification not found'
       });
+    } catch (error) {
+      next(error);
     }
-
-    await writeAudit({
-      actorId: req.user!.id,
-      actorRole: req.user!.role,
-      action: 'notification.acknowledge',
-      resourceType: 'notification',
-      resourceId: item.id,
-      result: 'success'
-    });
-
-    return res.json({
-      success: true,
-      message: 'Notification acknowledged successfully',
-      data: item
-    });
-  } catch (e) {
-    next(e);
   }
-});
+);
 
-// ACKNOWLEDGE ALL UNREAD NOTIFICATIONS
-router.patch('/read-all', async (req, res, next) => {
-  try {
-    const now = new Date();
+// MARK SINGLE NOTIFICATION AS READ
+router.patch(
+  '/:id/read',
+  authorize(...tenantRoles),
+  async (req, res, next) => {
+    try {
+      const organizationId = getOrganizationId(req);
 
-    const result = await Notification.updateMany(
-      { isRead: false },
-      {
-        $set: {
-          isRead: true,
-          acknowledgedAt: now,
-          acknowledgedBy: req.user!.id
-        }
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
       }
-    );
 
-    await writeAudit({
-      actorId: req.user!.id,
-      actorRole: req.user!.role,
-      action: 'notification.acknowledge_all',
-      resourceType: 'notification',
-      result: 'success'
-    });
+      if (!Types.ObjectId.isValid(req.params.id)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid notification ID'
+        });
+      }
 
-    return res.json({
-      success: true,
-      message: 'All unread notifications acknowledged',
-      modifiedCount: result.modifiedCount
-    });
-  } catch (e) {
-    next(e);
+      const notification = await Notification.findOneAndUpdate(
+        {
+          _id: new Types.ObjectId(req.params.id),
+          organizationId: new Types.ObjectId(organizationId)
+        },
+        {
+          $set: {
+            isRead: true,
+            acknowledgedAt: new Date(),
+            acknowledgedBy: req.user!.id
+          }
+        },
+        {
+          new: true,
+          runValidators: true
+        }
+      );
+
+      if (!notification) {
+        return res.status(404).json({
+          success: false,
+          message: 'Notification not found'
+        });
+      }
+
+      await writeAudit({
+        organizationId,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        action: 'notification.mark_read',
+        resourceType: 'notification',
+        resourceId: notification.id,
+        result: 'success',
+        approvalStatus: 'not_required'
+      });
+
+      return res.json({
+        success: true,
+        message: 'Notification marked as read',
+        data: notification
+      });
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
+
+// MARK ALL NOTIFICATIONS AS READ
+router.patch(
+  '/read-all',
+  authorize(...tenantRoles),
+  async (req, res, next) => {
+    try {
+      const organizationId = getOrganizationId(req);
+
+      if (!organizationId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Valid organisation access is required'
+        });
+      }
+
+      const result = await Notification.updateMany(
+        {
+          organizationId: new Types.ObjectId(organizationId),
+          isRead: false
+        },
+        {
+          $set: {
+            isRead: true,
+            acknowledgedAt: new Date(),
+            acknowledgedBy: req.user!.id
+          }
+        }
+      );
+
+      await writeAudit({
+        organizationId,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        action: 'notification.mark_all_read',
+        resourceType: 'notification',
+        resourceId: 'all',
+        result: 'success',
+        approvalStatus: 'not_required'
+      });
+
+      return res.json({
+        success: true,
+        message: 'All notifications marked as read',
+        data: {
+          modifiedCount: result.modifiedCount
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 export default router;
