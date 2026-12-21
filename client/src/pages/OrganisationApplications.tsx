@@ -1,5 +1,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Building2,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import api from '../service/api';
 
 interface Organisation {
@@ -18,6 +25,8 @@ interface Organisation {
 type FilterStatus = 'all' | 'pending' | 'active' | 'rejected' | 'suspended';
 
 export default function OrganisationApplications() {
+  const navigate = useNavigate();
+
   const [organisations, setOrganisations] = useState<Organisation[]>([]);
   const [filter, setFilter] = useState<FilterStatus>('pending');
   const [loading, setLoading] = useState(true);
@@ -31,7 +40,7 @@ export default function OrganisationApplications() {
 
     try {
       const response = await api.get('/organisations', {
-        params: filter === 'all' ? {} : { status: filter }
+        params: filter === 'all' ? {} : { status: filter },
       });
 
       setOrganisations(response.data.data || []);
@@ -88,7 +97,10 @@ export default function OrganisationApplications() {
         { action, rejectionReason }
       );
 
-      setMessage(response.data.message || 'Application updated successfully.');
+      setMessage(
+        response.data.message || 'Application updated successfully.'
+      );
+
       await loadOrganisations();
     } catch (err: any) {
       setError(
@@ -116,7 +128,9 @@ export default function OrganisationApplications() {
         `/organisations/${organisation._id}/resend-invitation`
       );
 
-      setMessage(response.data.message || 'Invitation resent successfully.');
+      setMessage(
+        response.data.message || 'Invitation resent successfully.'
+      );
     } catch (err: any) {
       setError(
         err.response?.data?.message ||
@@ -145,15 +159,37 @@ export default function OrganisationApplications() {
   return (
     <div className="min-h-screen bg-[#081321] text-white px-5 py-8 md:px-10">
       <div className="max-w-6xl mx-auto">
+
+        {/* Admin Navigation */}
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+          <button
+            onClick={() => navigate('/dashboard')}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#0d1c2d] px-5 py-3 text-sm font-semibold text-slate-300 transition hover:border-cyan-500 hover:bg-cyan-950/30 hover:text-cyan-300"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Admin Dashboard
+          </button>
+
+          <div className="flex items-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-400/10 px-4 py-2 text-xs font-semibold text-cyan-300">
+            <ShieldCheck className="h-4 w-4" />
+            SYSTEM ADMIN
+          </div>
+        </div>
+
+        {/* Page Header */}
         <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
           <div>
             <p className="text-cyan-400 text-xs tracking-[0.25em] font-bold">
               PLATFORM ADMINISTRATION
             </p>
 
-            <h1 className="text-3xl font-bold mt-2">
-              Organisation Management
-            </h1>
+            <div className="flex items-center gap-3 mt-2">
+              <Building2 className="h-7 w-7 text-cyan-400" />
+
+              <h1 className="text-3xl font-bold">
+                Organisation Management
+              </h1>
+            </div>
 
             <p className="text-slate-400 mt-2">
               Review and manage aviation organisation onboarding requests.
@@ -163,18 +199,22 @@ export default function OrganisationApplications() {
           <button
             onClick={() => void loadOrganisations()}
             disabled={loading}
-            className="rounded-lg border border-cyan-700 px-5 py-3 text-cyan-300 hover:bg-cyan-950/40 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg border border-cyan-700 px-5 py-3 text-cyan-300 transition hover:bg-cyan-950/40 disabled:opacity-50"
           >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh applications
           </button>
         </div>
 
+        {/* Application Filters */}
         <div className="flex flex-wrap gap-2 mb-6">
-          {(['pending', 'active', 'rejected', 'suspended', 'all'] as FilterStatus[]).map(status => (
+          {(
+            ['pending', 'active', 'rejected', 'suspended', 'all'] as FilterStatus[]
+          ).map(status => (
             <button
               key={status}
               onClick={() => setFilter(status)}
-              className={`rounded-lg px-4 py-2 text-sm capitalize ${
+              className={`rounded-lg px-4 py-2 text-sm capitalize transition ${
                 filter === status
                   ? 'bg-cyan-500 text-[#061321] font-bold'
                   : 'bg-[#14263a] text-slate-300 hover:bg-[#20364d]'
@@ -185,25 +225,33 @@ export default function OrganisationApplications() {
           ))}
         </div>
 
+        {/* Success Message */}
         {message && (
           <div className="mb-5 rounded-lg border border-emerald-700 bg-emerald-950/40 p-4 text-emerald-300">
             {message}
           </div>
         )}
 
+        {/* Error Message */}
         {error && (
           <div className="mb-5 rounded-lg border border-red-700 bg-red-950/40 p-4 text-red-300">
             {error}
           </div>
         )}
 
+        {/* Organisation Applications */}
         {loading ? (
           <div className="text-center py-20 text-slate-400">
             Loading organisation applications...
           </div>
         ) : organisations.length === 0 ? (
           <div className="rounded-xl border border-slate-700 bg-[#0d1c2d] p-12 text-center">
-            <h2 className="text-xl font-semibold">No applications found</h2>
+            <Building2 className="h-12 w-12 text-slate-600 mx-auto mb-4" />
+
+            <h2 className="text-xl font-semibold">
+              No applications found
+            </h2>
+
             <p className="text-slate-400 mt-2">
               There are no {filter === 'all' ? '' : filter} organisation applications.
             </p>
@@ -226,7 +274,9 @@ export default function OrganisationApplications() {
                     </p>
                   </div>
 
-                  <span className={`h-fit rounded-full px-4 py-2 text-xs font-bold uppercase ${statusClass(organisation.status)}`}>
+                  <span
+                    className={`h-fit rounded-full px-4 py-2 text-xs font-bold uppercase ${statusClass(organisation.status)}`}
+                  >
                     {organisation.status}
                   </span>
                 </div>
@@ -271,19 +321,26 @@ export default function OrganisationApplications() {
                   </p>
                 )}
 
+                {/* Approve / Reject */}
                 {organisation.status === 'pending' && (
                   <div className="flex flex-wrap gap-3 mt-6">
                     <button
                       disabled={actionId === organisation._id}
-                      onClick={() => void reviewOrganisation(organisation, 'approve')}
+                      onClick={() =>
+                        void reviewOrganisation(organisation, 'approve')
+                      }
                       className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-bold disabled:opacity-50"
                     >
-                      {actionId === organisation._id ? 'Processing...' : 'Approve organisation'}
+                      {actionId === organisation._id
+                        ? 'Processing...'
+                        : 'Approve organisation'}
                     </button>
 
                     <button
                       disabled={actionId === organisation._id}
-                      onClick={() => void reviewOrganisation(organisation, 'reject')}
+                      onClick={() =>
+                        void reviewOrganisation(organisation, 'reject')
+                      }
                       className="rounded-lg bg-red-600 hover:bg-red-500 px-5 py-3 text-sm font-bold disabled:opacity-50"
                     >
                       Reject application
@@ -291,6 +348,7 @@ export default function OrganisationApplications() {
                   </div>
                 )}
 
+                {/* Resend Invitation */}
                 {organisation.status === 'active' && (
                   <div className="mt-6">
                     <button
@@ -298,7 +356,9 @@ export default function OrganisationApplications() {
                       onClick={() => void resendInvitation(organisation)}
                       className="rounded-lg border border-cyan-600 text-cyan-300 hover:bg-cyan-950/40 px-5 py-3 text-sm font-semibold disabled:opacity-50"
                     >
-                      {actionId === organisation._id ? 'Sending...' : 'Resend Admin Invitation'}
+                      {actionId === organisation._id
+                        ? 'Sending...'
+                        : 'Resend Admin Invitation'}
                     </button>
                   </div>
                 )}

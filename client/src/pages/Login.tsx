@@ -1,3 +1,4 @@
+
 import { useState, type FormEvent } from 'react';
 import { useNavigate, Navigate, Link } from 'react-router-dom';
 import {
@@ -9,6 +10,7 @@ import {
   Plane,
   Activity,
   ArrowLeft,
+  Building2,
 } from 'lucide-react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
@@ -73,14 +75,19 @@ export default function Login() {
               alt="AeroOpt AI"
               className="h-24 w-48 object-contain object-left"
             />
+
             <div className="mt-16">
               <p className="text-xs font-semibold uppercase tracking-[0.3em] text-cyan-400">
                 Aviation Intelligence Platform
               </p>
+
               <h1 className="mt-5 text-4xl font-bold leading-tight">
                 Smarter Aviation.
-                <span className="block text-cyan-400">Stronger Operations.</span>
+                <span className="block text-cyan-400">
+                  Stronger Operations.
+                </span>
               </h1>
+
               <p className="mt-5 max-w-md text-sm leading-7 text-slate-300">
                 Manage aircraft, crew, maintenance and aviation governance
                 through one intelligent operations platform.
@@ -92,12 +99,17 @@ export default function Login() {
             <div className="rounded-xl border border-white/10 bg-slate-950/50 p-4 backdrop-blur-md">
               <Plane className="mb-3 h-5 w-5 text-cyan-400" />
               <p className="text-sm font-semibold">Fleet Intelligence</p>
-              <p className="mt-1 text-xs text-slate-400">Aircraft monitoring</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Aircraft monitoring
+              </p>
             </div>
+
             <div className="rounded-xl border border-white/10 bg-slate-950/50 p-4 backdrop-blur-md">
               <Activity className="mb-3 h-5 w-5 text-cyan-400" />
               <p className="text-sm font-semibold">Live Operations</p>
-              <p className="mt-1 text-xs text-slate-400">Operational insights</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Operational insights
+              </p>
             </div>
           </div>
         </section>
@@ -130,11 +142,13 @@ export default function Login() {
               <h2 className="text-3xl font-bold tracking-tight">
                 Welcome back
               </h2>
+
               <p className="mt-2 text-sm text-slate-400">
                 Sign in to access your aviation operations dashboard.
               </p>
             </div>
 
+            {/* Login Error */}
             {error && (
               <div
                 role="alert"
@@ -144,14 +158,19 @@ export default function Login() {
               </div>
             )}
 
+            {/* Login Form */}
             <form onSubmit={handleSubmit} className="space-y-5">
               <div>
-                <label htmlFor="email" className="mb-2 block text-sm font-medium text-slate-300">
+                <label
+                  htmlFor="email"
+                  className="mb-2 block text-sm font-medium text-slate-300"
+                >
                   Email address
                 </label>
 
                 <div className="flex items-center rounded-xl border border-slate-700 bg-[#071321] px-4 transition focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/10">
                   <Mail className="h-4 w-4 text-slate-500" />
+
                   <input
                     id="email"
                     type="email"
@@ -166,7 +185,10 @@ export default function Login() {
               </div>
 
               <div>
-                <label htmlFor="password" className="mb-2 block text-sm font-medium text-slate-300">
+                <label
+                  htmlFor="password"
+                  className="mb-2 block text-sm font-medium text-slate-300"
+                >
                   Password
                 </label>
 
@@ -206,6 +228,40 @@ export default function Login() {
               </button>
             </form>
 
+            {/* Organisation Registration */}
+            <div className="mt-7 rounded-2xl border border-cyan-400/20 bg-gradient-to-br from-cyan-400/10 to-blue-500/5 p-5">
+              <div className="flex items-start gap-3">
+                <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/10 p-3">
+                  <Building2 className="h-6 w-6 text-cyan-400" />
+                </div>
+
+                <div className="flex-1">
+                  <h3 className="text-sm font-bold text-white">
+                    Register Your Organisation
+                  </h3>
+
+                  <p className="mt-1 text-xs leading-5 text-slate-400">
+                    Is your aviation organisation new to AeroOpt AI?
+                    Submit an application to get started.
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                to="/apply-organisation"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-3 text-sm font-bold text-cyan-300 transition hover:border-cyan-400 hover:bg-cyan-400/20 hover:text-cyan-200"
+              >
+                <Building2 className="h-4 w-4" />
+                Apply for Organisation
+                <ArrowLeft className="h-4 w-4 rotate-180" />
+              </Link>
+
+              <p className="mt-3 text-center text-xs text-slate-500">
+                Applications are subject to System Admin approval.
+              </p>
+            </div>
+
+            {/* Security Footer */}
             <div className="mt-8 flex items-center justify-center gap-2 border-t border-white/10 pt-6 text-xs text-slate-500">
               <ShieldCheck className="h-4 w-4 text-cyan-500" />
               Secure access · Role-based permissions
