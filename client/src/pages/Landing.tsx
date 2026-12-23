@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -15,12 +14,6 @@ import {
   Download,
   ArrowRight,
   CheckCircle2,
-  Database,
-  Gauge,
-  Smartphone,
-  Wifi,
-  LockKeyhole,
-  ClipboardCheck,
   Settings,
   LayoutDashboard,
   ChevronDown,
@@ -194,12 +187,14 @@ function Landing() {
               <Download size={14} />
               {isInstalled ? 'Installed' : 'Install App'}
             </button>
+
             <Link
               to="/login"
               className="rounded-full border border-slate-500 px-4 py-2 text-[11px] font-bold transition hover:border-cyan-400 hover:text-cyan-300"
             >
               Login
             </Link>
+
             <Link
               to="/apply-organisation"
               className="flex items-center gap-1 rounded-full bg-cyan-400 px-4 py-2 text-[11px] font-black text-[#02101c] transition hover:bg-cyan-300"
@@ -225,6 +220,7 @@ function Landing() {
               <a href="#platform" onClick={closeMenu}>Platform</a>
               <a href="#intelligence" onClick={closeMenu}>Intelligence</a>
               <a href="#mobile" onClick={closeMenu}>Mobile</a>
+
               <button
                 onClick={() => {
                   closeMenu();
@@ -235,9 +231,11 @@ function Landing() {
                 <Download className="mr-2 inline" size={16} />
                 Install App
               </button>
+
               <Link to="/login" onClick={closeMenu} className="rounded-lg border border-slate-600 py-3 text-center">
                 Login
               </Link>
+
               <Link to="/apply-organisation" onClick={closeMenu} className="rounded-lg bg-cyan-400 py-3 text-center font-bold text-slate-950">
                 Get Started
               </Link>
@@ -247,15 +245,15 @@ function Landing() {
       </header>
 
       <main className="pt-[64px]">
-        {/* HERO */}
+        {/* HERO — hero-aircraft.jpg */}
         <section
           id="home"
           className="relative min-h-[390px] overflow-hidden border-b border-cyan-400/25 sm:min-h-[430px] lg:min-h-[390px]"
         >
           <div className="absolute inset-0">
             <img
-              src="/fighter-jet-bg.jpg"
-              alt=""
+              src="/hero-aircraft.jpg"
+              alt="Military aircraft in flight"
               className="h-full w-full object-cover object-center"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#020b18] via-[#020b18]/80 to-[#020b18]/20" />
@@ -293,6 +291,7 @@ function Landing() {
                   {isInstalled ? 'Installed' : 'Install App'}
                   <ArrowRight size={14} />
                 </button>
+
                 <Link
                   to="/login"
                   className="flex items-center gap-2 rounded-xl border border-cyan-400 px-6 py-3 text-xs font-bold transition hover:bg-cyan-400/10"
@@ -353,14 +352,14 @@ function Landing() {
           </div>
         </section>
 
-        {/* ABOUT */}
+        {/* ABOUT — airport-background.jpg */}
         <section id="about" className="border-b border-cyan-400/25">
           <div className="mx-auto grid max-w-[1500px] lg:grid-cols-2">
             <div className="relative min-h-[190px] overflow-hidden sm:min-h-[230px]">
               <img
-                src="/fighter-jet-bg.jpg"
-                alt="Aviation operations"
-                className="absolute inset-0 h-full w-full object-cover object-bottom"
+                src="/airport-background.jpg"
+                alt="Airport and aviation operations"
+                className="absolute inset-0 h-full w-full object-cover object-center"
               />
               <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#03152a]/15 to-[#020b18]" />
               <div className="absolute inset-0 bg-gradient-to-t from-[#020b18]/35 to-transparent" />
@@ -474,10 +473,11 @@ function Landing() {
                     <div className="mb-4 flex items-center justify-center">
                       <img
                         src="/aeroopt-logo.webp"
-                        alt=""
+                        alt="AeroOpt AI"
                         className="h-7 w-auto object-contain"
                       />
                     </div>
+
                     {dashboardMenu.map((item, index) => (
                       <div
                         key={item.label}
@@ -601,7 +601,7 @@ function Landing() {
                 <div className="mx-auto mb-3 h-2 w-10 rounded-full bg-slate-700" />
                 <img
                   src="/aeroopt-logo.webp"
-                  alt=""
+                  alt="AeroOpt AI"
                   className="mx-auto h-7 w-auto object-contain"
                 />
                 <p className="mt-1 text-center text-[7px] font-black text-cyan-300">
@@ -617,19 +617,19 @@ function Landing() {
                     </div>
                   ))}
                 </div>
-                <div className="mt-3 h-1 w-8 rounded-full bg-slate-600 mx-auto" />
+                <div className="mx-auto mt-3 h-1 w-8 rounded-full bg-slate-600" />
               </div>
             </div>
           </div>
         </section>
 
-        {/* CTA */}
+        {/* CTA — runway-background.jpg */}
         <section className="px-4 pb-8 sm:px-6 lg:px-8">
           <div className="relative mx-auto grid max-w-[1500px] overflow-hidden rounded-2xl border border-cyan-400/60 bg-gradient-to-r from-[#06213a] to-[#03101f] lg:grid-cols-[0.75fr_1.25fr]">
             <div className="relative min-h-[150px] overflow-hidden">
               <img
-                src="/fighter-jet-bg.jpg"
-                alt=""
+                src="/runway-background.jpg"
+                alt="Airport runway"
                 className="absolute inset-0 h-full w-full object-cover object-center"
               />
               <div className="absolute inset-0 bg-gradient-to-r from-transparent to-[#03101f]" />
